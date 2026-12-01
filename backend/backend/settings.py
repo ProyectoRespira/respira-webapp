@@ -128,6 +128,13 @@ REST_FRAMEWORK = {
         "password_reset_confirm": _env_str(
             "BACKEND_PASSWORD_RESET_CONFIRM_THROTTLE", "30/hour"
         ),
+        # "¿Sos nuevo en la plataforma?" (api.invitations). Same reasoning and
+        # the same rate as `password_reset`: it mails an address the caller
+        # chose. Its own bucket, so asking for one link does not spend the
+        # other's budget.
+        "account_activation": _env_str(
+            "BACKEND_ACCOUNT_ACTIVATION_THROTTLE", "10/hour"
+        ),
         # The public historical export (api.public_exports). Unauthenticated by
         # design, so this is what stops the endpoint being scripted in a loop:
         # each request walks a range of upstream calls, and the data is free
@@ -388,6 +395,12 @@ EMAIL_USE_TLS = _env_bool("BACKEND_EMAIL_USE_TLS", True)
 DEFAULT_FROM_EMAIL = _env_str(
     "BACKEND_DEFAULT_FROM_EMAIL", "no-reply@proyectorespira.net"
 )
+
+# Whether "¿Olvidaste tu contraseña?" and "¿Sos nuevo en la plataforma?" look
+# the address up and send the email after answering (api.background), so the
+# response time cannot reveal which addresses have an account. Only turned off
+# by the tests, which need the email in `mail.outbox` when the request returns.
+ACCOUNT_EMAILS_IN_BACKGROUND = _env_bool("BACKEND_ACCOUNT_EMAILS_IN_BACKGROUND", True)
 
 # How long a password reset link stays valid, for both the admin flow
 # (backend/backend/urls.py) and the institutional one (api.views). Django's own

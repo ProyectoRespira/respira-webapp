@@ -30,3 +30,4 @@ DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 # The values are irrelevant — only the names are.
 INSTITUTION_PASSWORD_RESET_URL = "/institucion/restablecer-clave"
 INSTITUTION_EMAIL_LOGO_URL = "/favicon.png"
+ACCOUNT_EMAILS_IN_BACKGROUND = True
