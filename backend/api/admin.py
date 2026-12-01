@@ -1574,9 +1574,10 @@ class MadesPmLimitsAdmin(RoleBasedModelAdmin):
                     "Reference limits from MADES, Resolución 259/2015. The "
                     'institutional panel draws its "frente al límite MADES" '
                     "cards and chart lines from these and picks up a change on "
-                    "its next load. Leave a field blank while MADES has not "
-                    'confirmed it: the panel shows "A confirmar". Never '
-                    "type in an estimate."
+                    "its next load. Leave a field blank when the resolution "
+                    "sets no value for it (PM10 has no annual limit) or while "
+                    'MADES has not confirmed it: the panel shows "A confirmar". '
+                    "Never type in an estimate."
                 ),
             },
         ),

@@ -7,16 +7,16 @@ waits for a deploy.
 Purely additive and Django-owned, like 0027_push_notification_window: the
 table lands in ``django_admin``, the first schema on the fixed search_path.
 
-Unlike 0027, the row *is* created here, with exactly the values the setting
-held, so ``/api/institution/me/`` answers the same right after migrating.
+Unlike 0027, the row *is* created here, seeded with the values of Resolución
+259/2015, so ``/api/institution/me/`` serves the limits right after migrating.
 0027 could leave its row to ``current()`` because its defaults are the model's
 field defaults; these limits have no defaults to fall back to (``NULL`` means
-"not confirmed", see the model), and a row created lazily would be all-null —
-the panel would lose the two confirmed limits on deploy.
+"no limit", see the model), and a row created lazily would be all-null — the
+panel would lose every limit on deploy.
 
 The values are written here rather than imported from anywhere so this
-migration keeps producing the same row after the setting is gone. Reversing
-drops the table; the seed has nothing to undo on its own.
+migration keeps producing the same row whatever the model later says.
+Reversing drops the table; the seed has nothing to undo on its own.
 """
 
 from decimal import Decimal
@@ -25,11 +25,14 @@ import django.core.validators
 from django.db import migrations, models
 
 
-# The values ``settings.MADES_PM_LIMITS`` held when this table replaced it.
-# ``None`` = not confirmed yet (#333).
+# MADES Resolución 259/2015, art. 1 (table of permissible values):
+# https://calidadaire.mades.gov.py/storage/documents/files/01KJBH524D487W5P36VZCMP5T5.pdf
+# PM2.5: 15 µg/m³ annual mean, 30 µg/m³ 24-hour mean. PM10: 150 µg/m³ 24-hour
+# mean; the resolution sets no annual mean for PM10, hence ``None``. (The
+# 40 µg/m³ annual value in that table is NO2's, not PM2.5's.)
 SEED = {
-    "pm25_h24": None,
-    "pm25_annual": Decimal("40"),
+    "pm25_h24": Decimal("30"),
+    "pm25_annual": Decimal("15"),
     "pm10_h24": Decimal("150"),
     "pm10_annual": None,
 }

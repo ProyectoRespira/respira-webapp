@@ -2,8 +2,8 @@
 
 They used to be ``settings.MADES_PM_LIMITS``. What has to hold now:
 
-* migration 0032 seeds exactly what the setting held, so ``/me`` answered the
-  same the moment the table replaced it;
+* migration 0032 seeds the values of MADES Resolución 259/2015, so ``/me``
+  serves them the moment the table exists;
 * an edit in the admin reaches ``/me`` with the same JSON shape — whole
   numbers as integers, unconfirmed limits as ``null``;
 * the table is a singleton: no second row, no delete, from the admin or not;
@@ -32,7 +32,7 @@ from .models import (
 User = get_user_model()
 
 SEEDED = {
-    "pm25": {"h24": None, "annual": 40},
+    "pm25": {"h24": 30, "annual": 15},
     "pm10": {"h24": 150, "annual": None},
 }
 ALL_NULL = {
@@ -71,11 +71,11 @@ class MadesLimitsMeTestCase(TestCase):
 
 
 class SeededLimitsTests(MadesLimitsMeTestCase):
-    def test_the_migration_seeds_the_values_the_setting_held(self):
+    def test_the_migration_seeds_the_resolution_values(self):
         row = limits_row()
 
-        self.assertIsNone(row.pm25_h24)
-        self.assertEqual(row.pm25_annual, Decimal("40"))
+        self.assertEqual(row.pm25_h24, Decimal("30"))
+        self.assertEqual(row.pm25_annual, Decimal("15"))
         self.assertEqual(row.pm10_h24, Decimal("150"))
         self.assertIsNone(row.pm10_annual)
 
@@ -162,7 +162,7 @@ class MadesLimitsAdminTests(MadesLimitsMeTestCase):
         )
 
     def test_a_blank_field_is_served_as_null(self):
-        self.post_limits(pm25_annual="40", pm10_h24="150")
+        self.post_limits(pm25_h24="30", pm25_annual="15", pm10_h24="150")
 
         self.assertEqual(self.me_limits(), SEEDED)
 
@@ -171,7 +171,7 @@ class MadesLimitsAdminTests(MadesLimitsMeTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context["adminform"].form.errors)
-        self.assertEqual(limits_row().pm25_annual, Decimal("40"))
+        self.assertEqual(limits_row().pm25_annual, Decimal("15"))
 
     def test_the_change_page_cites_the_resolution(self):
         response = self.client.get(self.change_url)
@@ -205,7 +205,8 @@ class MadesLimitsAdminTests(MadesLimitsMeTestCase):
 
         response = self.post_limits(
             url=reverse("admin:api_madespmlimits_add"),
-            pm25_annual="40",
+            pm25_h24="30",
+            pm25_annual="15",
             pm10_h24="150",
         )
         self.assertEqual(response.status_code, 302)

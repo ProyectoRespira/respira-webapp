@@ -1675,10 +1675,13 @@ class MadesPmLimits(models.Model):
     button: ``id`` defaults to 1 and a check constraint refuses any other, so
     a second row is an ``IntegrityError`` however it is written.
 
-    ``NULL`` means "not confirmed yet", and the panel says so. Never fill one
-    in with a guess: a wrong limit tells an institution it is within the norm
-    when it may not be. Still to confirm (#333): PM2.5 24 h, PM10 annual, and
-    that the annual 40 is PM2.5's.
+    Seeded by migration 0032 with the resolution's values: PM2.5 15 µg/m³
+    annual and 30 µg/m³ 24 h; PM10 150 µg/m³ 24 h. The resolution sets no
+    annual limit for PM10, so that field stays ``NULL``.
+
+    ``NULL`` means there is no limit to compare against, and the panel shows
+    no number. Never fill one in with a guess: a wrong limit tells an
+    institution it is within the norm when it may not be.
 
     Stored as decimals rather than floats so what an operator types is what
     the panel shows (no ``40.000001``); :meth:`as_payload` turns whole numbers
