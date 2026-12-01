@@ -391,7 +391,8 @@ const es = {
     "{title}. Promedio {avg} µg/m³, máximo {max} µg/m³. Usá las flechas para recorrer las barras.",
   heatNote:
     "Últimos 7 días. Cada cuadro es una hora: sirve para ver en qué horarios suele empeorar.",
-  heatSummary: "Mapa de calor de {measure} por día y hora, últimos 7 días.",
+  heatSummary:
+    "Mapa de calor de {measure} por día y hora, últimos 7 días. Usá las flechas para recorrer los días y las horas.",
   scaleTitle: "Escala",
   insightMeanTitle: "Media y mediana · 7 días",
   insightMeanBody:
@@ -432,6 +433,14 @@ const es = {
   alertsRuleActive: "Activa",
   alertsRulePaused: "Pausada",
   alertsGroups: "Grupos sensibles",
+  // The sensitive-group catalog, by its fixed key (api 0012). The API sends a
+  // Spanish label; it is shown only for a key added after these.
+  groupElderly: "Adultos mayores",
+  groupHeartDisease: "Enfermedades cardíacas",
+  groupLungDisease: "Enfermedades pulmonares",
+  groupInfants: "Bebés",
+  groupChildren: "Niños",
+  groupDiabetes: "Diabetes",
   alertsManagedByRespira:
     "Las reglas las configura el equipo de Respira. Escribinos si querés cambiarlas.",
 
@@ -775,7 +784,8 @@ const en: Translation = {
     "{title}. Average {avg} µg/m³, highest {max} µg/m³. Use the arrow keys to move through the bars.",
   heatNote:
     "Last 7 days. Each square is one hour: it shows at what times of day the air tends to get worse.",
-  heatSummary: "Heat map of {measure} by day and hour, last 7 days.",
+  heatSummary:
+    "Heat map of {measure} by day and hour, last 7 days. Use the arrow keys to move through the days and hours.",
   scaleTitle: "Scale",
   insightMeanTitle: "Mean and median · 7 days",
   insightMeanBody:
@@ -816,6 +826,12 @@ const en: Translation = {
   alertsRuleActive: "Active",
   alertsRulePaused: "Paused",
   alertsGroups: "Sensitive groups",
+  groupElderly: "Older adults",
+  groupHeartDisease: "Heart disease",
+  groupLungDisease: "Lung disease",
+  groupInfants: "Babies",
+  groupChildren: "Children",
+  groupDiabetes: "Diabetes",
   alertsManagedByRespira:
     "The Respira team sets up the rules. Write to us if you want to change them.",
 
@@ -1162,7 +1178,8 @@ const pt: Translation = {
     "{title}. Média {avg} µg/m³, máximo {max} µg/m³. Use as setas para percorrer as barras.",
   heatNote:
     "Últimos 7 dias. Cada quadro é uma hora: serve para ver em que horários o ar costuma piorar.",
-  heatSummary: "Mapa de calor de {measure} por dia e hora, últimos 7 dias.",
+  heatSummary:
+    "Mapa de calor de {measure} por dia e hora, últimos 7 dias. Use as setas para percorrer os dias e as horas.",
   scaleTitle: "Escala",
   insightMeanTitle: "Média e mediana · 7 dias",
   insightMeanBody:
@@ -1203,6 +1220,12 @@ const pt: Translation = {
   alertsRuleActive: "Ativa",
   alertsRulePaused: "Pausada",
   alertsGroups: "Grupos sensíveis",
+  groupElderly: "Idosos",
+  groupHeartDisease: "Doenças cardíacas",
+  groupLungDisease: "Doenças pulmonares",
+  groupInfants: "Bebês",
+  groupChildren: "Crianças",
+  groupDiabetes: "Diabetes",
   alertsManagedByRespira:
     "As regras são configuradas pela equipe da Respira. Escreva para nós se quiser mudá-las.",
 

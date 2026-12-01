@@ -1,8 +1,26 @@
 import type { InstitutionAlertConfig } from "../../../data/institution";
 import type { Lang } from "../../../i18n/config";
-import { format, useInstitutionCopy } from "../../../i18n/institution";
+import {
+  format,
+  useInstitutionCopy,
+  type InstitutionCopyKey,
+} from "../../../i18n/institution";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { PanelCard, PanelTitle } from "./panel-ui";
+
+/**
+ * The seeded sensitive groups (api migration 0012), by key. The API's `label`
+ * is Spanish whatever the panel's language, so it is only the fallback for a
+ * group added later that has no copy here yet.
+ */
+const GROUP_COPY: Record<string, InstitutionCopyKey> = {
+  elderly: "groupElderly",
+  heart_disease: "groupHeartDisease",
+  lung_disease: "groupLungDisease",
+  infants: "groupInfants",
+  children: "groupChildren",
+  diabetes: "groupDiabetes",
+};
 
 /**
  * Alertas (#338): when the platform alerts, and what it has sent.
@@ -22,7 +40,11 @@ export function AlertsPage({
   lang: Lang;
 }) {
   const copy = useInstitutionCopy(lang);
-  const groups = config.sensitive_groups.map((group) => group.label);
+  const groups = config.sensitive_groups.map((group) =>
+    Object.hasOwn(GROUP_COPY, group.key)
+      ? copy[GROUP_COPY[group.key]]
+      : group.label,
+  );
 
   return (
     <div className="flex flex-wrap items-start gap-5">

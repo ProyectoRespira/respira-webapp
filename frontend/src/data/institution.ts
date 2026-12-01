@@ -147,7 +147,8 @@ export const institutionUserLabel = (
  */
 export type InstitutionKind = "industria" | "colegio";
 
-const SCHOOL_TYPES = new Set(["colegio", "educativa", "escuela"]);
+// `school` is what the backend's own fixtures and tests store for a colegio.
+const SCHOOL_TYPES = new Set(["colegio", "educativa", "escuela", "school"]);
 
 export const institutionKind = (
   institution: Institution | null | undefined,

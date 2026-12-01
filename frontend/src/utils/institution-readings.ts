@@ -206,12 +206,21 @@ export type DayBucket = {
   ts: string;
   values: (number | null)[];
   average: number | null;
+  /**
+   * False for the day still under way. Its average covers only the hours so
+   * far, so it is not a MADES 24-hour average: it may be drawn, but never
+   * counted as a day over (or within) the limit.
+   */
+  complete: boolean;
 };
 
 /**
  * The series grouped by Paraguayan day, oldest first, keeping only the last
  * `days`. A seven-day window of hours straddles eight calendar days, so the
  * oldest, partial one is what gets dropped.
+ *
+ * The newest day is the one in progress: the series always ends at the
+ * current hour (see `SensorReading`), so its day has not finished yet.
  */
 export const dailyBuckets = (
   readings: SensorReading[],
@@ -225,12 +234,15 @@ export const dailyBuckets = (
       ts: reading.ts,
       values: [],
       average: null,
+      complete: true,
     };
     bucket.values.push(reading[particle]);
     byDay.set(key, bucket);
   }
   const buckets = [...byDay.values()].slice(-days);
   for (const bucket of buckets) bucket.average = mean(bucket.values);
+  const today = buckets.at(-1);
+  if (today) today.complete = false;
   return buckets;
 };
 
@@ -260,12 +272,23 @@ export const bestAndWorstHour = (
   return best == null || worst == null ? null : { best, worst };
 };
 
-/** The readings in the last 24 hours before the newest one. */
+/**
+ * The 24 completed hours before the newest one: `[newest − 24 h, newest)`.
+ *
+ * The newest point is the hour in progress (see `SensorReading`), so it is
+ * left out and the oldest of the 24 is kept. Taking `(newest − 24 h, newest]`
+ * instead would swap a full hour for an empty one, and dropping a high hour
+ * can show a day as within the limit when it is not.
+ */
 export const lastDay = (readings: SensorReading[]): SensorReading[] => {
   const newest = readings.at(-1);
   if (!newest) return [];
-  const cutoff = new Date(newest.ts).getTime() - 24 * 3_600_000;
-  return readings.filter((reading) => new Date(reading.ts).getTime() > cutoff);
+  const end = new Date(newest.ts).getTime();
+  const start = end - 24 * 3_600_000;
+  return readings.filter((reading) => {
+    const time = new Date(reading.ts).getTime();
+    return time >= start && time < end;
+  });
 };
 
 /** One row of the 7 × 24 heat map: a day and its value at each hour. */

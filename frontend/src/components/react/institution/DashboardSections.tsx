@@ -17,6 +17,7 @@ import { useInstitutionCopy } from "../../../i18n/institution";
 import {
   InstitutionApiError,
   fetchDashboard,
+  fetchInstitution,
   fetchInstitutionAlerts,
 } from "../../../store/institution";
 import { formatStamp } from "../../../utils/institution-readings";
@@ -49,6 +50,7 @@ import { useReadings } from "./useReadings";
 const rememberSensorInUrl = (stationId: number) => {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
+  if (url.searchParams.get("station") === String(stationId)) return;
   url.searchParams.set("station", String(stationId));
   window.history.replaceState(window.history.state, "", url);
 };
@@ -80,11 +82,12 @@ const WEEK_MS = 7 * 24 * 3_600_000;
  */
 export function DashboardSections({
   initial,
-  institution,
+  institution: initialInstitution,
   contactMail,
   lang,
 }: {
   initial: InitialDashboardState;
+  /** Null when `/me` failed during SSR: a retry asks for it again. */
   institution: Institution | null;
   /** Shown as the footer contact; empty hides it. */
   contactMail: string;
@@ -92,6 +95,7 @@ export function DashboardSections({
 }) {
   const copy = useInstitutionCopy(lang);
   const [state, setState] = useState<State>(initial);
+  const [institution, setInstitution] = useState(initialInstitution);
   // Separate from `state` so the panel keeps showing the sensor it has while
   // the next one loads.
   const [switching, setSwitching] = useState(false);
@@ -104,11 +108,22 @@ export function DashboardSections({
   const kind = institutionKind(institution);
   const dashboard = state.status === "ready" ? state.dashboard : null;
   const stationId = dashboard?.sensor.id ?? null;
+  // Read by the history listener below, which is registered once.
+  const stationRef = useRef(stationId);
+  useEffect(() => {
+    stationRef.current = stationId;
+  }, [stationId]);
 
   // --- Page in the URL -----------------------------------------------------
 
   useEffect(() => {
-    const sync = () => setPage(pageFromHash(window.location.hash));
+    const sync = () => {
+      setPage(pageFromHash(window.location.hash));
+      // Back and Forward walk pages, not sensors: an entry pushed before a
+      // sensor switch still names the old one. Rewrite it to the sensor on
+      // show, so a reload or a shared link opens what is on screen.
+      if (stationRef.current != null) rememberSensorInUrl(stationRef.current);
+    };
     sync();
     window.addEventListener("popstate", sync);
     window.addEventListener("hashchange", sync);
@@ -156,6 +171,21 @@ export function DashboardSections({
 
   const retry = async () => {
     setState({ status: "loading" });
+    // If `/me` failed during SSR the panel does not know the role yet, and
+    // would fall back to an admin's controls. Ask for it before the data.
+    if (!institution) {
+      try {
+        setInstitution(await fetchInstitution());
+      } catch (error) {
+        setState(
+          error instanceof InstitutionApiError &&
+            error.code === "unauthenticated"
+            ? { status: "expired" }
+            : { status: "error" },
+        );
+        return;
+      }
+    }
     await load();
   };
 

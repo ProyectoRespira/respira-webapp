@@ -282,6 +282,11 @@ export function ParticleBars({
  * level (#329). A CSS grid rather than a heat-map package: Nivo's heatmap is
  * not installed, and the grid is a few lines.
  *
+ * Reachable by keyboard like the bars: the grid takes focus, the arrow keys
+ * walk the hours (left, right) and the days (up, down), and each square is
+ * announced through a polite live region. The mouse gets the same reading as
+ * a tooltip on each square.
+ *
  * Scrolls sideways inside its own box on a phone, where 24 columns would
  * otherwise shrink below a tappable size.
  */
@@ -297,20 +302,73 @@ export function ParticleHeatMap({
   lang: Lang;
 }) {
   const copy = useInstitutionCopy(lang);
+  const [cursor, setCursor] = useState<{ row: number; hour: number } | null>(
+    null,
+  );
   const decimals = PARTICLE_SCALES[particle].decimals;
   const hourLabels = Array.from({ length: 24 }, (_, hour) =>
     hour % 6 === 0 ? `${hour} h` : hour === 23 ? "23" : "",
   );
 
+  const describe = (rowIndex: number, hour: number) => {
+    const value = rows[rowIndex].cells[hour];
+    return `${formatDayLabel(rows[rowIndex].ts, lang)} · ${formatHour(hour)}: ${
+      value != null
+        ? `${formatNumber(value, decimals, lang)} ${UNIT} · ${
+            copy[
+              `particleLevel${particleLevel(particle, value)}` as InstitutionCopyKey
+            ]
+          }`
+        : copy.chartNoReading
+    }`;
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!rows.length) return;
+    const moves: Record<string, [number, number]> = {
+      ArrowRight: [0, 1],
+      ArrowLeft: [0, -1],
+      ArrowDown: [1, 0],
+      ArrowUp: [-1, 0],
+    };
+    const clamp = (value: number, max: number) =>
+      Math.max(0, Math.min(max, value));
+    if (event.key in moves) {
+      event.preventDefault();
+      const [dRow, dHour] = moves[event.key];
+      // The first key press lands on the newest day's last hour, as the bars
+      // start from the newest bar.
+      setCursor((current) =>
+        current == null
+          ? { row: rows.length - 1, hour: 23 }
+          : {
+              row: clamp(current.row + dRow, rows.length - 1),
+              hour: clamp(current.hour + dHour, 23),
+            },
+      );
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      setCursor((current) => ({
+        row: current?.row ?? rows.length - 1,
+        hour: event.key === "Home" ? 0 : 23,
+      }));
+    }
+  };
+
+  const active = cursor != null && cursor.row < rows.length ? cursor : null;
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto p-1">
         <div
-          role="img"
+          tabIndex={0}
+          role="group"
           aria-label={format(copy.heatSummary, { measure: label })}
-          className="grid min-w-[520px] grid-cols-[64px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-[5px]"
+          onKeyDown={onKeyDown}
+          onBlur={() => setCursor(null)}
+          className="grid min-w-[520px] grid-cols-[64px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-[5px] rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B1B1A]"
         >
-          <span />
+          <span aria-hidden="true" />
           <div
             aria-hidden="true"
             className="grid text-[11px] font-bold text-[#5C5752]"
@@ -320,36 +378,43 @@ export function ParticleHeatMap({
               <span key={hour}>{text}</span>
             ))}
           </div>
-          {rows.map((row) => {
+          {rows.map((row, rowIndex) => {
             const day = formatDayLabel(row.ts, lang);
             return (
-              <div key={row.ts} className="contents">
+              <div key={row.ts} aria-hidden="true" className="contents">
                 <span className="text-[13px] font-bold">{day}</span>
                 <div
                   className="grid gap-[3px]"
                   style={{ gridTemplateColumns: "repeat(24, minmax(0, 1fr))" }}
                 >
-                  {row.cells.map((value, hour) => (
-                    <span
-                      key={hour}
-                      title={`${day} · ${formatHour(hour)}: ${
-                        value != null
-                          ? `${formatNumber(value, decimals, lang)} ${UNIT}`
-                          : copy.chartNoReading
-                      }`}
-                      className="h-8 rounded-[5px]"
-                      style={{
-                        backgroundColor:
-                          value != null
-                            ? LEVEL_COLORS[particleLevel(particle, value)]
-                            : EMPTY_CELL,
-                      }}
-                    />
-                  ))}
+                  {row.cells.map((value, hour) => {
+                    const selected =
+                      active?.row === rowIndex && active.hour === hour;
+                    return (
+                      <span
+                        key={hour}
+                        title={describe(rowIndex, hour)}
+                        className={`h-8 rounded-[5px] ${
+                          selected
+                            ? "outline outline-2 outline-offset-1 outline-[#1B1B1A]"
+                            : ""
+                        }`}
+                        style={{
+                          backgroundColor:
+                            value != null
+                              ? LEVEL_COLORS[particleLevel(particle, value)]
+                              : EMPTY_CELL,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               </div>
             );
           })}
+          <p aria-live="polite" className="sr-only">
+            {active ? `${label} · ${describe(active.row, active.hour)}` : ""}
+          </p>
         </div>
       </div>
       <p className="m-0 text-[13px] text-[#4A4541]">{copy.heatNote}</p>

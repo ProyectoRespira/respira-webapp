@@ -528,10 +528,11 @@ function Insights({
   const hours = bestAndWorstHour(hourlyProfile(readings, particle));
   const limit = limits?.[particle];
   const h24 = limit?.h24 ?? null;
+  // Only finished days count: today's average so far is not a 24-hour one.
   const daysOver =
     h24 != null
       ? dailyBuckets(readings, particle).filter(
-          (day) => day.average != null && day.average > h24,
+          (day) => day.complete && day.average != null && day.average > h24,
         ).length
       : null;
 

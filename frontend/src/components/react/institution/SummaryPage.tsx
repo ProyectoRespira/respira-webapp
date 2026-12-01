@@ -352,6 +352,7 @@ function WeekCard({
     ts: day.ts,
     pm25: day.average,
     pm10: days10[index]?.average ?? null,
+    complete: day.complete,
   }));
   const hasData = days.some((day) => day.pm25 != null || day.pm10 != null);
   const peak = Math.max(
@@ -360,12 +361,15 @@ function WeekCard({
   );
 
   // Days on which either particle's daily average passed its 24 h limit.
+  // Today is drawn but not counted: a few bad morning hours are not yet a
+  // 24-hour average over the limit.
   const h25 = limits?.pm25?.h24 ?? null;
   const h10 = limits?.pm10?.h24 ?? null;
   const daysOver = days.filter(
     (day) =>
-      (h25 != null && day.pm25 != null && day.pm25 > h25) ||
-      (h10 != null && day.pm10 != null && day.pm10 > h10),
+      day.complete &&
+      ((h25 != null && day.pm25 != null && day.pm25 > h25) ||
+        (h10 != null && day.pm10 != null && day.pm10 > h10)),
   ).length;
   const overText = !limits
     ? null
@@ -511,6 +515,9 @@ function LatestCard({
   useEffect(() => {
     let active = true;
     setAction(undefined);
+    // The card is reused across sensors: a failure on the previous one must
+    // not hide this one's latest action.
+    setActionsReachable(true);
     fetchActionLogs(1, undefined, stationId)
       .then((page) => {
         if (active) setAction(page.results[0] ?? null);
