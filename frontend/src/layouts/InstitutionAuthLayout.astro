@@ -48,10 +48,14 @@ const { title, tagline, blurb } = Astro.props;
       <p class="max-w-[34ch] text-sm text-bg-gray">{blurb}</p>
     </aside>
 
-    <div class="flex flex-col justify-center bg-base px-8 py-12 md:px-11">
+    {
+      /* The page's main landmark: `InstitutionLayout` no longer wraps its
+         slot in one, because the dashboard draws its own. */
+    }
+    <main class="flex flex-col justify-center bg-base px-8 py-12 md:px-11">
       <div class="mx-auto w-full max-w-md">
         <slot />
       </div>
-    </div>
+    </main>
   </div>
 </InstitutionLayout>
