@@ -1,0 +1,112 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  .import-summary { margin: 0 0 16px; padding: 0; list-style: none; display: flex; gap: 24px; }
+  .import-summary strong { font-size: 1.4em; display: block; }
+  table.import-rows { width: 100%; margin-bottom: 20px; }
+  table.import-rows td.status { white-space: nowrap; font-weight: 600; }
+  tr.row-create td.status { color: var(--message-success-color, #2e7d32); }
+  tr.row-skip td.status { color: var(--body-quiet-color); }
+  tr.row-error td.status { color: var(--error-fg); }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate "Home" %}</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo; <a href="{{ change_url }}">{{ original|truncatewords:"18" }}</a>
+  &rsaquo; Import users
+</div>
+{% endblock %}
+
+{% block content %}
+{% if not preview %}
+  <p class="help">
+    Gives dashboard access to many people at once. Fill in the
+    <a href="{{ template_url }}">users template</a> (email, nombre, apellido,
+    rol; up to {{ max_rows }} people) and upload it here. You will see what is
+    going to happen to each row before anything is created.
+  </p>
+  <p class="help">
+    Each person gets an account without a password and, if you choose so on
+    the next step, an email to create their own. A blank role means
+    <em>member</em> (read-only). Emails that already have an account are not
+    changed.
+  </p>
+
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}
+    <fieldset class="module aligned">
+      {% for field in upload_form %}
+        <div class="form-row{% if field.errors %} errors{% endif %}">
+          {{ field.errors }}
+          <div>
+            <label class="required" for="{{ field.id_for_label }}">{{ field.label }}:</label>
+            {{ field }}
+            {% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    </fieldset>
+    <div class="submit-row">
+      <input type="submit" class="default" value="Preview">
+      <a href="{{ change_url }}" class="closelink">{% translate "Cancel" %}</a>
+    </div>
+  </form>
+{% else %}
+  <ul class="import-summary">
+    <li><strong>{{ preview.counts.create }}</strong> to create</li>
+    <li><strong>{{ preview.counts.skip }}</strong> skipped</li>
+    <li><strong>{{ preview.counts.error }}</strong> with errors</li>
+  </ul>
+
+  {% if preview.counts.error %}
+    <p class="errornote">
+      Rows with errors are left out. Fix them in the file and upload it again,
+      or create the valid rows now and import the rest later.
+    </p>
+  {% endif %}
+
+  <table class="import-rows">
+    <thead>
+      <tr><th>Row</th><th>Email</th><th>Name</th><th>Role</th><th>Result</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for row in preview.rows %}
+        <tr class="row-{{ row.status }}">
+          <td>{{ row.row }}</td>
+          <td>{{ row.email|default:"—" }}</td>
+          <td>{{ row.first_name }} {{ row.last_name }}</td>
+          <td>{{ row.role_label|default:"—" }}</td>
+          <td class="status">
+            {% if row.status == "create" %}Create{% elif row.status == "skip" %}Skip{% else %}Error{% endif %}
+          </td>
+          <td>{{ row.message }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <form method="post">{% csrf_token %}
+    {{ confirm_form.rows }}
+    {% if preview.counts.create %}
+      <div class="form-row">
+        {{ confirm_form.send_invitations }}
+        <label class="vCheckboxLabel" for="{{ confirm_form.send_invitations.id_for_label }}">
+          {{ confirm_form.send_invitations.label }}
+        </label>
+      </div>
+    {% endif %}
+    <p class="help">This preview stays valid for {{ preview_minutes }} minutes.</p>
+    <div class="submit-row">
+      {% if preview.counts.create %}
+        <input type="submit" class="default" value="Create {{ preview.counts.create }} user(s)">
+      {% endif %}
+      <a href="{{ request.path }}" class="closelink">Upload another file</a>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}

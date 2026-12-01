@@ -1,4 +1,5 @@
 from django import forms
+from django.core.validators import FileExtensionValidator
 
 from .models import Institution, InstitutionAlertRule, PushBroadcast, Stations
 
@@ -306,4 +307,26 @@ class StationStatusOverrideForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 4, "cols": 60}),
         help_text="Why this station is being activated or deactivated.",
         strip=True,
+    )
+
+
+class UserImportUploadForm(forms.Form):
+    """Step one of the bulk import: the filled-in template."""
+
+    file = forms.FileField(
+        label="Excel file",
+        validators=[FileExtensionValidator(["xlsx"])],
+        help_text="The users template, filled in: one row per person.",
+        widget=forms.ClearableFileInput(attrs={"accept": ".xlsx"}),
+    )
+
+
+class UserImportConfirmForm(forms.Form):
+    """Step two: create what the preview showed."""
+
+    rows = forms.CharField(widget=forms.HiddenInput)
+    send_invitations = forms.BooleanField(
+        label="Email each new user the invitation to create their password",
+        required=False,
+        initial=True,
     )

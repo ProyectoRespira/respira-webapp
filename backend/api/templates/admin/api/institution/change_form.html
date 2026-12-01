@@ -1,0 +1,18 @@
+{% extends "admin/change_form.html" %}
+{% load admin_urls %}
+
+{% block object-tools-items %}
+  {% if original and may_import_users %}
+    <li>
+      <a href="{% url 'admin:api_institution_users_template' original.pk|admin_urlquote %}">
+        Download users template
+      </a>
+    </li>
+    <li>
+      <a href="{% url 'admin:api_institution_import_users' original.pk|admin_urlquote %}" class="addlink">
+        Import users
+      </a>
+    </li>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

@@ -1,20 +1,28 @@
+import logging
+
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
+from django.contrib.admin.utils import unquote
+from django.core import signing
 from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError
 from django.db.models import Count, OuterRef, Subquery
-from django.http import JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.text import slugify
 
 from accounts.admin_base import ReadOnlyModelAdmin, RoleBasedModelAdmin
 
-from . import invitations, push
+from . import invitations, push, user_import
 from .forms import (
     InstitutionAlertRuleForm,
     PushBroadcastForm,
     StationStatusOverrideForm,
+    UserImportConfirmForm,
+    UserImportUploadForm,
     institution_stations,
 )
 from .models import (
@@ -44,6 +52,8 @@ from .models import (
 
 # Shown after every activation/deactivation: the override row is written
 # immediately, but `stations.is_station_on` is only rewritten by the pipeline.
+logger = logging.getLogger(__name__)
+
 DBT_RUN_NOTICE = "Changes to station status require a dbt run to take effect."
 
 # What each action actually does downstream. `stations.is_station_on` is derived
@@ -483,10 +493,224 @@ class InstitutionAdmin(RoleBasedModelAdmin):
 
     actions = ("send_dashboard_invitations",)
 
+    change_form_template = "admin/api/institution/change_form.html"
+    import_users_template = "admin/api/institution/import_users.html"
+
     def get_queryset(self, request):
         # Annotated so `sensor_count` costs one query for the whole changelist
         # rather than one per row.
         return super().get_queryset(request).annotate(_sensor_count=Count("contracts"))
+
+    def get_urls(self):
+        """The users template and the bulk import, under one institution.
+
+        Before ``super()``'s patterns, whose ``<path:object_id>/`` catch-all
+        would otherwise answer these URLs with a redirect to the change page.
+        """
+        return [
+            path(
+                "<path:object_id>/users-template/",
+                self.admin_site.admin_view(self.users_template_view),
+                name="api_institution_users_template",
+            ),
+            path(
+                "<path:object_id>/import-users/",
+                self.admin_site.admin_view(self.import_users_view),
+                name="api_institution_import_users",
+            ),
+            *super().get_urls(),
+        ]
+
+    def has_import_users_permission(self, request) -> bool:
+        """Same bar as granting access one person at a time.
+
+        *Users → Add user* shows its dashboard fields only to whoever may both
+        create users and create ``InstitutionUser`` links; the import does
+        both, in bulk, so it asks for both.
+        """
+        return request.user.has_perm("accounts.add_user") and request.user.has_perm(
+            "api.add_institutionuser"
+        )
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        # Drives the "Download users template" and "Import users" buttons, so
+        # they are absent rather than dead for an operator who may not import.
+        extra_context = {
+            **(extra_context or {}),
+            "may_import_users": self.has_import_users_permission(request),
+        }
+        return super().change_view(request, object_id, form_url, extra_context)
+
+    def _institution_for_import(self, request, object_id) -> Institution:
+        if not self.has_import_users_permission(request):
+            raise PermissionDenied
+        institution = self.get_object(request, unquote(object_id))
+        if institution is None:
+            raise Http404("Institution not found.")
+        return institution
+
+    def users_template_view(self, request, object_id):
+        """The empty Excel to hand to the client (#309)."""
+        institution = self._institution_for_import(request, object_id)
+        response = HttpResponse(
+            user_import.build_template(institution),
+            content_type=(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+        )
+        filename = f"usuarios-{slugify(str(institution)) or institution.pk}.xlsx"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
+
+    def import_users_view(self, request, object_id):
+        """Bulk import of dashboard users from the template (#310).
+
+        Three states on one URL: a GET shows the upload form; posting a file
+        validates it and shows the preview, writing nothing; posting the
+        preview's confirm form creates the rows that passed and emails the
+        invitations. See ``api.user_import`` for why the confirm step carries
+        the rows signed instead of the file.
+        """
+        institution = self._institution_for_import(request, object_id)
+        change_url = reverse("admin:api_institution_change", args=[institution.pk])
+
+        upload_form = UserImportUploadForm()
+        preview = None
+        confirm_form = None
+
+        if request.method == "POST" and "rows" in request.POST:
+            confirm = UserImportConfirmForm(request.POST)
+            if confirm.is_valid():
+                try:
+                    raw_rows = user_import.load_signed_rows(
+                        confirm.cleaned_data["rows"], institution
+                    )
+                except signing.BadSignature:
+                    self.message_user(
+                        request,
+                        "This preview has expired or is not valid any more. "
+                        "Upload the file again.",
+                        level=messages.ERROR,
+                    )
+                    return redirect(request.path)
+                return self._create_imported_users(
+                    request,
+                    institution,
+                    raw_rows,
+                    send_invitations=confirm.cleaned_data["send_invitations"],
+                    redirect_to=change_url,
+                )
+        elif request.method == "POST":
+            upload_form = UserImportUploadForm(request.POST, request.FILES)
+            if upload_form.is_valid():
+                try:
+                    raw_rows = user_import.read_rows(upload_form.cleaned_data["file"])
+                except user_import.ImportFileError as error:
+                    upload_form.add_error("file", str(error))
+                else:
+                    rows = user_import.validate_rows(institution, raw_rows)
+                    preview = {
+                        "rows": rows,
+                        "counts": user_import.summarize(rows),
+                    }
+                    confirm_form = UserImportConfirmForm(
+                        initial={"rows": user_import.sign_rows(institution, rows)}
+                    )
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": f"Import dashboard users · {institution}",
+            "opts": self.opts,
+            "original": institution,
+            "change_url": change_url,
+            "template_url": reverse(
+                "admin:api_institution_users_template", args=[institution.pk]
+            ),
+            "upload_form": upload_form,
+            "preview": preview,
+            "confirm_form": confirm_form,
+            "max_rows": user_import.MAX_ROWS,
+            "preview_minutes": user_import.PREVIEW_MAX_AGE_SECONDS // 60,
+        }
+        return TemplateResponse(request, self.import_users_template, context)
+
+    def _create_imported_users(
+        self, request, institution, raw_rows, *, send_invitations, redirect_to
+    ):
+        try:
+            rows, created = user_import.create_users(institution, raw_rows)
+        except IntegrityError:
+            # Another operator created one of these accounts between the
+            # re-validation and the insert. Nothing was written.
+            self.message_user(
+                request,
+                "Nothing was imported: one of these emails was registered "
+                "while the import ran. Upload the file again to see it.",
+                level=messages.ERROR,
+            )
+            return redirect(request.path)
+
+        counts = user_import.summarize(rows)
+        if created:
+            self.log_change(
+                request,
+                institution,
+                f"Imported {len(created)} dashboard user(s) from Excel.",
+            )
+            self.message_user(
+                request,
+                f"{len(created)} dashboard user(s) created.",
+                level=messages.SUCCESS,
+            )
+        else:
+            self.message_user(request, "No users were created.", level=messages.WARNING)
+        if counts[user_import.SKIP] or counts[user_import.ERROR]:
+            # Rows that passed the preview can still fail here if the
+            # database changed in between; they are named so nobody is lost.
+            for row in rows:
+                if row.status != user_import.CREATE:
+                    self.message_user(
+                        request,
+                        f"Row {row.row} ({row.email}) was not created: {row.message}",
+                        level=messages.WARNING,
+                    )
+
+        if not created:
+            return redirect(redirect_to)
+        if not send_invitations:
+            self.message_user(
+                request,
+                "No invitations were sent. Send them later with “Send dashboard "
+                "invitation” on the Institutions list.",
+                level=messages.INFO,
+            )
+            return redirect(redirect_to)
+
+        sent = 0
+        failed = []
+        for user in created:
+            try:
+                invitations.send_institution_invitation(
+                    user, institution, request=request
+                )
+            except Exception:
+                logger.exception("Failed to send an imported user's invitation")
+                failed.append(user.email)
+            else:
+                sent += 1
+        if sent:
+            self.message_user(
+                request, f"Invitation sent to {sent} user(s).", level=messages.SUCCESS
+            )
+        if failed:
+            self.message_user(
+                request,
+                f"The invitation could not be sent to {', '.join(failed)}. The "
+                "users were created; send it again with “Send dashboard "
+                "invitation” on the Institutions list.",
+                level=messages.ERROR,
+            )
+        return redirect(redirect_to)
 
     @admin.display(description="Sensors", ordering="_sensor_count")
     def sensor_count(self, obj):
