@@ -1046,13 +1046,13 @@ class InstitutionPanelAdditionsTests(APITestCase):
 
     # --- limits on /me ------------------------------------------------------
 
-    def test_me_exposes_the_mades_limits_with_unconfirmed_ones_as_null(self):
+    def test_me_exposes_the_mades_limits_with_missing_ones_as_null(self):
         body = self.client.get(reverse("institution-me")).json()
 
         self.assertEqual(
             body["limits"],
             {
-                "pm25": {"h24": None, "annual": 40},
+                "pm25": {"h24": 30, "annual": 15},
                 "pm10": {"h24": 150, "annual": None},
             },
         )
