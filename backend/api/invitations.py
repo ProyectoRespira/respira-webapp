@@ -21,6 +21,7 @@ choosing a password invalidates the link.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -35,10 +36,11 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from .background import run_after_response
 from .models import Institution, get_institution_for_user
+from .throttling import ClientIPScopedRateThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +61,39 @@ HTML_TEMPLATE = "institution/invitation_email.html"
 def _absolute_for_email(request: HttpRequest, configured: str) -> str:
     """Resolves a configured path (or URL) against the request being served.
 
-    Same rule as the password-reset email in ``api.views``: a path takes its
-    scheme and host from the request, so the link points at whichever
-    environment the request came through; an absolute URL in the setting wins.
+    Settings that end up inside an email hold a *path* by default, and the
+    scheme and host come from the request — so what the recipient receives
+    points at whatever environment they asked from (local, demo, production)
+    rather than a URL baked into the image. An absolute URL in the setting
+    wins, for a deployment where the site and the API do not share an origin.
     """
     if configured.startswith(("http://", "https://")):
         return configured.rstrip("/")
     return request.build_absolute_uri(configured).rstrip("/")
+
+
+@dataclass(frozen=True)
+class EmailLinks:
+    """The absolute URLs an account email carries, resolved from a request.
+
+    Resolved while the request is being served, so work that sends the email
+    after the response (``api.background``) holds plain strings instead of
+    the request object. Shared with the password-reset email in ``api.views``.
+    """
+
+    reset_base_url: str
+    logo_url: str
+
+    @classmethod
+    def for_request(cls, request: HttpRequest) -> "EmailLinks":
+        return cls(
+            reset_base_url=_absolute_for_email(
+                request, settings.INSTITUTION_PASSWORD_RESET_URL
+            ),
+            # Remote image: fetched by the recipient's mail client, so it has
+            # to resolve to the public site.
+            logo_url=_absolute_for_email(request, settings.INSTITUTION_EMAIL_LOGO_URL),
+        )
 
 
 def awaits_first_password(user) -> bool:
@@ -95,13 +123,12 @@ def awaits_first_password(user) -> bool:
     )
 
 
-def invitation_url(request: HttpRequest, user) -> str:
+def invitation_url(links: EmailLinks, user) -> str:
     """The signed "create your password" link for ``user``.
 
     ``modo`` goes first so the link still ends in ``uid=…&token=…``, the same
     tail as a reset link — what the frontend and the tests already parse.
     """
-    base = _absolute_for_email(request, settings.INSTITUTION_PASSWORD_RESET_URL)
     query = urlencode(
         {
             CREATE_MODE_PARAM: CREATE_MODE_VALUE,
@@ -109,20 +136,23 @@ def invitation_url(request: HttpRequest, user) -> str:
             "token": default_token_generator.make_token(user),
         }
     )
-    return f"{base}?{query}"
+    return f"{links.reset_base_url}?{query}"
 
 
 def send_institution_invitation(
     user,
     institution: Institution | None = None,
     *,
-    request: HttpRequest,
+    request: HttpRequest | None = None,
+    links: EmailLinks | None = None,
 ) -> None:
     """Emails ``user`` a link to create their dashboard password.
 
     ``institution`` defaults to the one ``user`` is linked to; callers that
     already hold it (the Admin action iterates institutions) pass it to skip
-    the lookup. ``request`` is what the link and the logo resolve against.
+    the lookup. The link and the logo resolve against ``request``, or come
+    already resolved in ``links`` when the request is gone (sent in the
+    background); one of the two is required.
 
     Does not check ``awaits_first_password`` itself: the caller decides who is
     invited (the activation endpoint and the Admin action filter on it; an
@@ -134,14 +164,16 @@ def send_institution_invitation(
         institution = get_institution_for_user(user)
     if institution is None:
         raise ValueError("Only a user linked to an institution can be invited.")
+    if links is None:
+        if request is None:
+            raise TypeError("Pass either `request` or `links`.")
+        links = EmailLinks.for_request(request)
 
     context = {
         "email": user.email,
         "institution_name": str(institution),
-        "invitation_url": invitation_url(request, user),
-        # Remote image: fetched by the recipient's mail client, so it has to
-        # resolve to the public site.
-        "logo_url": _absolute_for_email(request, settings.INSTITUTION_EMAIL_LOGO_URL),
+        "invitation_url": invitation_url(links, user),
+        "logo_url": links.logo_url,
         "timeout_hours": settings.PASSWORD_RESET_TIMEOUT // 3600,
     }
 
@@ -159,14 +191,15 @@ def send_institution_invitation(
     message.send()
 
 
-def invite_pending_users(email: str, *, request: HttpRequest) -> None:
+def invite_pending_users(email: str, *, links: EmailLinks) -> None:
     """Sends the invitation to whoever behind ``email`` awaits a first password.
 
     The lookup an anonymous caller triggers by typing an address: "¿Sos nuevo
     en la plataforma?" and, for an invitee, "¿Olvidaste tu contraseña?" (see
-    ``InstitutionViewSet.password_reset``). Says nothing about the outcome and
-    swallows mail errors, so the caller can answer the same whether the
-    address is registered, pending, or unknown.
+    ``InstitutionViewSet.password_reset``). Both run it through
+    ``api.background`` — lookup included — so the response neither depends on
+    nor waits for whether the address is pending. Says nothing about the
+    outcome and swallows mail errors for the same reason.
     """
     # `iexact`, like `PasswordResetForm.get_users`: people type their address
     # with whatever capitalisation they remember.
@@ -177,7 +210,7 @@ def invite_pending_users(email: str, *, request: HttpRequest) -> None:
         if not awaits_first_password(user):
             continue
         try:
-            send_institution_invitation(user, request=request)
+            send_institution_invitation(user, links=links)
         except Exception:
             # A failed send must answer like every other case: a 500 only for
             # addresses that exist would be an account oracle.
@@ -204,7 +237,7 @@ class InstitutionActivateView(APIView):
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [ClientIPScopedRateThrottle]
     throttle_scope = "account_activation"
 
     @extend_schema(
@@ -226,5 +259,11 @@ class InstitutionActivateView(APIView):
     def post(self, request, *args, **kwargs):
         serializer = InstitutionActivateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        invite_pending_users(serializer.validated_data["email"], request=request)
+        # The lookup and the send happen after the response: an address that
+        # gets an email must not take longer to answer than one that doesn't.
+        run_after_response(
+            invite_pending_users,
+            serializer.validated_data["email"],
+            links=EmailLinks.for_request(request),
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -104,11 +104,10 @@ export function ActivateAccountForm({
             <p className="text-xs text-lightgray">{copy.activateSentHint}</p>
           </div>
         ) : (
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={handleSubmit}
-            noValidate
-          >
+          // Native validation on (`required`, `type="email"`): the browser
+          // asks for a valid address before anything is sent, instead of the
+          // API's 400 coming back as "try again" and spending the throttle.
+          <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
             <div>
               <h2 className="font-serif text-lg font-bold">
                 {copy.activateTitle}

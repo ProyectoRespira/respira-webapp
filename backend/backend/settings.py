@@ -396,6 +396,12 @@ DEFAULT_FROM_EMAIL = _env_str(
     "BACKEND_DEFAULT_FROM_EMAIL", "no-reply@proyectorespira.net"
 )
 
+# Whether "¿Olvidaste tu contraseña?" and "¿Sos nuevo en la plataforma?" look
+# the address up and send the email after answering (api.background), so the
+# response time cannot reveal which addresses have an account. Only turned off
+# by the tests, which need the email in `mail.outbox` when the request returns.
+ACCOUNT_EMAILS_IN_BACKGROUND = _env_bool("BACKEND_ACCOUNT_EMAILS_IN_BACKGROUND", True)
+
 # How long a password reset link stays valid, for both the admin flow
 # (backend/backend/urls.py) and the institutional one (api.views). Django's own
 # default is three days; one day is short enough that a link left sitting in an

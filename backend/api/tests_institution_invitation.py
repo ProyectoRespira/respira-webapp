@@ -27,7 +27,7 @@ from django.contrib.auth.models import Permission
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -55,6 +55,13 @@ def invitation_link(body: str) -> str:
 def link_query(body: str) -> dict[str, str]:
     query = parse_qs(urlsplit(invitation_link(body)).query)
     return {key: values[0] for key, values in query.items()}
+
+
+# The public endpoints send their email after answering (api.background); run
+# that work inline so it lands in `mail.outbox`, and on the test's own
+# connection, before the assertions. `BackgroundDeliveryTests` covers the
+# deferral itself.
+inline_emails = override_settings(ACCOUNT_EMAILS_IN_BACKGROUND=False)
 
 
 def make_invitee(email: str, institution: Institution):
@@ -139,6 +146,7 @@ class InvitationEmailTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
 
 
+@inline_emails
 class ActivateTests(APITestCase):
     """``POST /api/auth/activate/`` — "¿Sos nuevo en la plataforma?"."""
 
@@ -256,6 +264,7 @@ class ActivateTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
 
+@inline_emails
 class FirstPasswordTests(APITestCase):
     """#312: the confirm endpoint sets a first password; login waits for it."""
 
@@ -510,6 +519,7 @@ class InvitationOnUserCreationTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
 
 
+@inline_emails
 class ForgotPasswordForInviteeTests(APITestCase):
     """The "¿Olvidaste tu contraseña?" of someone who never chose a password.
 
@@ -598,6 +608,7 @@ class ForgotPasswordForInviteeTests(APITestCase):
         self.assertEqual(len(mail.outbox), 2)
 
 
+@inline_emails
 class DisabledPasswordIsNotAnInvitationTests(APITestCase):
     """An operator disabling a dashboard user's password takes access away.
 
@@ -692,3 +703,146 @@ class DisabledPasswordIsNotAnInvitationTests(APITestCase):
         )
 
         self.assertContains(response, "To take away an institution user")
+
+
+@inline_emails
+class ThrottleKeyTests(APITestCase):
+    """The mail-sending throttles count the real client, not ``X-Forwarded-For``.
+
+    nginx appends the address it saw to whatever ``X-Forwarded-For`` the client
+    sent, and DRF's default throttle keys anonymous callers by that whole
+    header. A caller rotating a made-up prefix would get a fresh bucket on
+    every request; these pin that it does not.
+    """
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.client = APIClient()
+
+    def post_rotating_xff(self, url_name, attempts, **extra):
+        return [
+            self.client.post(
+                reverse(url_name),
+                {"email": "nobody@example.org"},
+                format="json",
+                HTTP_X_FORWARDED_FOR=f"203.0.113.{n}, 198.51.100.7",
+                **extra,
+            )
+            for n in range(attempts)
+        ]
+
+    def test_activation_ignores_a_rotating_forwarded_for(self):
+        with mock.patch.dict(
+            ScopedRateThrottle.THROTTLE_RATES, {"account_activation": "2/hour"}
+        ):
+            responses = self.post_rotating_xff("auth-activate", 3)
+
+        self.assertEqual(
+            [r.status_code for r in responses],
+            [204, 204, status.HTTP_429_TOO_MANY_REQUESTS],
+        )
+
+    def test_password_reset_ignores_a_rotating_forwarded_for(self):
+        with mock.patch.dict(
+            ScopedRateThrottle.THROTTLE_RATES, {"password_reset": "2/hour"}
+        ):
+            responses = self.post_rotating_xff("institution-password-reset", 3)
+
+        self.assertEqual(
+            [r.status_code for r in responses],
+            [204, 204, status.HTTP_429_TOO_MANY_REQUESTS],
+        )
+
+    @override_settings(CLIENT_IP_TRUST_PROXY_HEADER=True)
+    def test_behind_the_proxy_the_bucket_is_x_real_ip(self):
+        """Production shape: nginx overwrites ``X-Real-IP`` with the caller."""
+        with mock.patch.dict(
+            ScopedRateThrottle.THROTTLE_RATES, {"account_activation": "2/hour"}
+        ):
+            same_caller = self.post_rotating_xff(
+                "auth-activate", 3, HTTP_X_REAL_IP="198.51.100.7"
+            )
+            other_caller = self.post_rotating_xff(
+                "auth-activate", 1, HTTP_X_REAL_IP="198.51.100.8"
+            )
+
+        self.assertEqual(
+            [r.status_code for r in same_caller],
+            [204, 204, status.HTTP_429_TOO_MANY_REQUESTS],
+        )
+        self.assertEqual(other_caller[0].status_code, status.HTTP_204_NO_CONTENT)
+
+
+@override_settings(ACCOUNT_EMAILS_IN_BACKGROUND=True)
+class BackgroundDeliveryTests(APITestCase):
+    """Neither public endpoint looks the address up or sends while answering.
+
+    Otherwise only an address that gets an email would wait for SMTP, and the
+    response time would tell a pending or registered account from an unknown
+    one despite the identical 204.
+    """
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.client = APIClient()
+        self.institution = Institution.objects.create(legal_name="Colegio Ejemplo")
+        self.invitee = make_invitee("pending@colegio.example", self.institution)
+        self.member = User.objects.create_user(
+            email="member@colegio.example", password=PASSWORD
+        )
+        InstitutionUser.objects.create(user=self.member, institution=self.institution)
+        patcher = mock.patch("api.background._executor.submit")
+        self.submit = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_queued(self):
+        """Runs what the endpoint queued, the way the worker thread would."""
+        for call in self.submit.call_args_list:
+            _run, fn, args, kwargs = call.args
+            fn(*args, **kwargs)
+
+    def assert_deferred(self, url_name, email):
+        self.submit.reset_mock()
+        with self.assertNumQueries(0):
+            response = self.client.post(
+                reverse(url_name), {"email": email}, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.submit.call_count, 1)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_activation_defers_lookup_and_delivery_for_every_address(self):
+        for email in (self.invitee.email, self.member.email, "nobody@example.org"):
+            with self.subTest(email=email):
+                self.assert_deferred("auth-activate", email)
+
+        self.assert_deferred("auth-activate", self.invitee.email)
+        self.run_queued()
+        self.assertEqual([m.to for m in mail.outbox], [[self.invitee.email]])
+
+    def test_password_reset_defers_lookup_and_delivery_for_every_address(self):
+        for email in (self.invitee.email, self.member.email, "nobody@example.org"):
+            with self.subTest(email=email):
+                self.assert_deferred("institution-password-reset", email)
+
+        self.assert_deferred("institution-password-reset", self.member.email)
+        self.run_queued()
+        self.assertEqual([m.to for m in mail.outbox], [[self.member.email]])
+
+    def test_a_failure_in_the_background_is_logged_not_raised(self):
+        from api.background import _run
+
+        def boom():
+            raise OSError("SMTP down")
+
+        # The connection handling is the worker thread's; here it would close
+        # the test case's own connection mid-transaction.
+        with (
+            mock.patch("api.background.close_old_connections"),
+            mock.patch("api.background.connection.close"),
+            self.assertLogs("api.background", level="ERROR"),
+        ):
+            _run(boom, (), {})

@@ -34,6 +34,7 @@ from backend.client_ip import get_client_ip
 
 from . import invitations
 from .airgradient import AirGradientError, location_id_for_station
+from .background import run_after_response
 from .aqi import classify_aqi, round_aqi
 from .exports import REPORT_TIME_ZONE
 from .models import (
@@ -89,6 +90,7 @@ from .serializers import (
     RegionSerializer,
     StationSerializer,
 )
+from .throttling import ClientIPScopedRateThrottle
 
 User = get_user_model()
 
@@ -1026,18 +1028,50 @@ def _institution_notifications(institution, station=None):
     return notifications
 
 
-def _absolute_for_email(request, configured: str) -> str:
-    """Resolves a configured path (or URL) against the request being served.
+def _send_password_recovery_emails(
+    email: str, *, domain: str, use_https: bool, links: "invitations.EmailLinks"
+) -> None:
+    """The work behind "¿Olvidaste tu contraseña?", run after the response.
 
-    Settings that end up inside an email hold a *path* by default, and the
-    scheme and host come from the request — so what the recipient receives
-    points at whatever environment they asked from (local, demo, production)
-    rather than a URL baked into the image. An absolute URL in the setting wins,
-    for a deployment where the site and the API do not share an origin.
+    Built on ``django.contrib.auth.forms.PasswordResetForm``, so the set of
+    accounts that may be reset is Django's own: active users with a usable
+    password. That set leaves out exactly the invitees who never chose one,
+    and "¿Olvidaste tu contraseña?" is the button such a person reaches for
+    when the invitation got lost — so they are sent the invitation again
+    instead of nothing. The two sets cannot overlap (usable password or not),
+    so nobody gets both emails.
+
+    Takes plain values rather than the request (see ``api.background``):
+    ``domain`` stands in for ``get_current_site(request)``, which the reset
+    templates do not use anyway — their link is ``reset_base_url``.
     """
-    if configured.startswith(("http://", "https://")):
-        return configured.rstrip("/")
-    return request.build_absolute_uri(configured).rstrip("/")
+    form = PasswordResetForm(data={"email": email})
+    # `is_valid` only re-checks the address' shape here, which the serializer
+    # already did; `save` is what looks accounts up and sends the mail.
+    if not form.is_valid():
+        return
+    form.save(
+        domain_override=domain,
+        use_https=use_https,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        subject_template_name="institution/password_reset_subject.txt",
+        email_template_name="institution/password_reset_email.txt",
+        # Sent as a multipart message: the plain-text body above stays the
+        # fallback (clients with HTML off, and what spam filters read), with
+        # this as the alternative part.
+        html_email_template_name="institution/password_reset_email.html",
+        extra_email_context={
+            "reset_base_url": links.reset_base_url,
+            # Remote image: it has to be reachable from the recipient's mail
+            # client, so it resolves to the public site rather than to
+            # anything internal.
+            "logo_url": links.logo_url,
+            # A string: `extra_email_context` is typed `dict[str, str]`, and
+            # the template only prints it.
+            "timeout_hours": str(settings.PASSWORD_RESET_TIMEOUT // 3600),
+        },
+    )
+    invitations.invite_pending_users(form.cleaned_data["email"], links=links)
 
 
 @extend_schema(tags=["Institutional Dashboard"])
@@ -1420,58 +1454,29 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         methods=["post"],
         url_path="password-reset",
         permission_classes=[AllowAny],
-        throttle_classes=[ScopedRateThrottle],
+        throttle_classes=[ClientIPScopedRateThrottle],
         throttle_scope="password_reset",
         serializer_class=InstitutionPasswordResetSerializer,
     )
     def password_reset(self, request, *args, **kwargs):
         """Send a reset link, without revealing whether the address is known.
 
-        Built on ``django.contrib.auth.forms.PasswordResetForm``, so the set of
-        accounts that may be reset is Django's own: active users with a usable
-        password. That set leaves out exactly the invitees who never chose one,
-        and "¿Olvidaste tu contraseña?" is the button such a person reaches for
-        when the invitation got lost — so they are sent the invitation again
-        instead of nothing. The two sets cannot overlap (usable password or
-        not), so nobody gets both emails.
-
         Nothing about the outcome reaches the caller — the response is
         identical for a registered address, an invitee, an unregistered one,
-        and an inactive account.
+        and an inactive account, and so is its timing: the account lookup and
+        the delivery (``_send_password_recovery_emails``) run after the
+        response, so an address that gets an email does not wait for SMTP.
         """
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        form = PasswordResetForm(data={"email": serializer.validated_data["email"]})
-        # `is_valid` only re-checks the address' shape here, which the serializer
-        # already did; `save` is what looks accounts up and sends the mail.
-        if form.is_valid():
-            form.save(
-                request=request,
-                use_https=request.is_secure(),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                subject_template_name="institution/password_reset_subject.txt",
-                email_template_name="institution/password_reset_email.txt",
-                # Sent as a multipart message: the plain-text body above stays
-                # the fallback (clients with HTML off, and what spam filters
-                # read), with this as the alternative part.
-                html_email_template_name="institution/password_reset_email.html",
-                extra_email_context={
-                    "reset_base_url": _absolute_for_email(
-                        request, settings.INSTITUTION_PASSWORD_RESET_URL
-                    ),
-                    # Remote image: it has to be reachable from the recipient's
-                    # mail client, so it resolves to the public site rather than
-                    # to anything internal.
-                    "logo_url": _absolute_for_email(
-                        request, settings.INSTITUTION_EMAIL_LOGO_URL
-                    ),
-                    "timeout_hours": settings.PASSWORD_RESET_TIMEOUT // 3600,
-                },
-            )
-            invitations.invite_pending_users(
-                form.cleaned_data["email"], request=request
-            )
+        run_after_response(
+            _send_password_recovery_emails,
+            serializer.validated_data["email"],
+            domain=request.get_host(),
+            use_https=request.is_secure(),
+            links=invitations.EmailLinks.for_request(request),
+        )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -1492,7 +1497,7 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         methods=["post"],
         url_path="password-reset/confirm",
         permission_classes=[AllowAny],
-        throttle_classes=[ScopedRateThrottle],
+        throttle_classes=[ClientIPScopedRateThrottle],
         throttle_scope="password_reset_confirm",
         serializer_class=InstitutionPasswordResetConfirmSerializer,
     )
