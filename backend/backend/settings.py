@@ -396,10 +396,13 @@ DEFAULT_FROM_EMAIL = _env_str(
     "BACKEND_DEFAULT_FROM_EMAIL", "no-reply@proyectorespira.net"
 )
 
-# Whether "¿Olvidaste tu contraseña?" and "¿Sos nuevo en la plataforma?" look
-# the address up and send the email after answering (api.background), so the
-# response time cannot reveal which addresses have an account. Only turned off
-# by the tests, which need the email in `mail.outbox` when the request returns.
+# Whether account emails are sent after answering (api.background):
+# "¿Olvidaste tu contraseña?" and "¿Sos nuevo en la plataforma?" look the
+# address up and send afterwards, so the response time cannot reveal which
+# addresses have an account; the Admin's bulk user import sends its invitations
+# afterwards, so hundreds of deliveries do not outlast the proxy's timeout.
+# Only turned off by the tests, which need the email in `mail.outbox` when the
+# request returns.
 ACCOUNT_EMAILS_IN_BACKGROUND = _env_bool("BACKEND_ACCOUNT_EMAILS_IN_BACKGROUND", True)
 
 # How long a password reset link stays valid, for both the admin flow

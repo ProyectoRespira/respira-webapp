@@ -28,24 +28,31 @@ Institution page.
 
 from __future__ import annotations
 
+import logging
 import zipfile
+import zlib
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
+from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.auth.base_user import BaseUserManager
+from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models.functions import Lower
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from . import invitations
 from .models import Institution, InstitutionRole, InstitutionUser
+
+logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
@@ -85,6 +92,36 @@ TEMPLATE_ROLE_CHOICES = ("admin", "miembro")
 
 MAX_ROWS = 500
 MAX_FILE_BYTES = 2 * 1024 * 1024
+# Everything inside the .xlsx once unzipped. A filled-in template of
+# ``MAX_ROWS`` people is well under 1 MB; the margin is for sheets exported
+# from other tools, which carry more styles and metadata.
+MAX_EXPANDED_BYTES = 20 * 1024 * 1024
+
+NOT_A_WORKBOOK = (
+    "The file could not be read as an Excel workbook (.xlsx). Start from the "
+    "downloaded template."
+)
+# What openpyxl and the standard library raise on a file that is not a
+# well-formed workbook: a broken ZIP, a missing part, malformed XML (both
+# ElementTree's and lxml's parse errors are ``SyntaxError`` subclasses) or a
+# value that does not parse.
+CORRUPT_WORKBOOK_ERRORS = (
+    InvalidFileException,
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    KeyError,
+    IndexError,
+    OSError,
+    SyntaxError,
+    TypeError,
+    ValueError,
+)
+
+# Key of the PostgreSQL advisory lock that serializes confirmations (see
+# ``create_users``). Any fixed 64-bit number works; nothing else in the
+# project takes advisory locks.
+IMPORT_LOCK_KEY = 309_310
 
 SIGNING_SALT = "api.user_import.preview"
 # How long the confirm button of a preview stays valid.
@@ -191,76 +228,116 @@ def _cell_text(value: Any) -> str:
     return str(value).strip()
 
 
+def _check_expanded_size(uploaded_file) -> None:
+    """Refuses a workbook that would grow past ``MAX_EXPANDED_BYTES`` unzipped.
+
+    ``MAX_FILE_BYTES`` bounds the upload, which is a ZIP: XML compresses so
+    well that a couple of megabytes can unpack to gigabytes, and openpyxl
+    loads the shared strings whole, even in read-only mode, before a single
+    row is counted. The sizes declared in the archive are a real bound —
+    ``zipfile`` never hands out more bytes than an entry declares — so they
+    are checked here, before openpyxl opens anything.
+    """
+    try:
+        with zipfile.ZipFile(uploaded_file) as archive:
+            expanded = sum(entry.file_size for entry in archive.infolist())
+    except (zipfile.BadZipFile, OSError, ValueError):
+        raise ImportFileError(NOT_A_WORKBOOK) from None
+    finally:
+        uploaded_file.seek(0)
+    if expanded > MAX_EXPANDED_BYTES:
+        raise ImportFileError(
+            f"The file holds more than {MAX_EXPANDED_BYTES // (1024 * 1024)} MB "
+            "once opened, far more than a list of people needs. Start from the "
+            "downloaded template."
+        )
+
+
 def read_rows(uploaded_file) -> list[dict[str, Any]]:
     """The non-empty rows of an uploaded .xlsx, keyed by template column.
 
     Raises :class:`ImportFileError` for anything that makes the file as a
-    whole unusable: too big, not an .xlsx, no ``email`` column, too many rows.
+    whole unusable: too big (packed or unpacked), not an .xlsx or damaged, no
+    ``email`` column, too many rows.
     """
     if uploaded_file.size > MAX_FILE_BYTES:
         raise ImportFileError(
             f"The file is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB."
         )
+    _check_expanded_size(uploaded_file)
+
+    workbook = None
     try:
         workbook = load_workbook(uploaded_file, read_only=True, data_only=True)
-    except (InvalidFileException, zipfile.BadZipFile, KeyError, OSError, ValueError):
-        raise ImportFileError(
-            "The file could not be read as an Excel workbook (.xlsx). Start "
-            "from the downloaded template."
-        ) from None
-
-    try:
-        sheet = (
-            workbook[SHEET_TITLE]
-            if SHEET_TITLE in workbook.sheetnames
-            else workbook.worksheets[0]
-        )
-        lines = sheet.iter_rows(values_only=True)
-        header = next(lines, None) or ()
-        columns: dict[str, int] = {}
-        for index, name in enumerate(header):
-            key = HEADER_ALIASES.get(_cell_text(name).lower())
-            if key is not None and key not in columns:
-                columns[key] = index
-        if "email" not in columns:
-            raise ImportFileError(
-                "The first row must hold the column names, and one of them "
-                "must be “email”. Start from the downloaded template."
-            )
-
-        rows: list[dict[str, Any]] = []
-        for number, values in enumerate(lines, start=2):
-            cells = {
-                key: _cell_text(values[index] if index < len(values) else None)
-                for key, index in columns.items()
-            }
-            if not any(cells.values()):
-                continue
-            if len(rows) == MAX_ROWS:
-                raise ImportFileError(
-                    f"The file has more than {MAX_ROWS} people. Split it into "
-                    "several files."
-                )
-            rows.append(
-                {
-                    "row": number,
-                    "email": cells.get("email", ""),
-                    "first_name": cells.get("nombre", ""),
-                    "last_name": cells.get("apellido", ""),
-                    "role": cells.get("rol", ""),
-                }
-            )
+        rows = _read_sheet(workbook)
+    except ImportFileError:
+        raise
+    except CORRUPT_WORKBOOK_ERRORS:
+        # In read-only mode openpyxl parses each sheet while it is iterated,
+        # so damaged XML can surface on any row, not only when opening.
+        raise ImportFileError(NOT_A_WORKBOOK) from None
     finally:
-        workbook.close()
+        if workbook is not None:
+            workbook.close()
 
     if not rows:
         raise ImportFileError("The file has no people in it.")
     return rows
 
 
+def _read_sheet(workbook) -> list[dict[str, Any]]:
+    sheet = (
+        workbook[SHEET_TITLE]
+        if SHEET_TITLE in workbook.sheetnames
+        else workbook.worksheets[0]
+    )
+    lines = sheet.iter_rows(values_only=True)
+    header = next(lines, None) or ()
+    columns: dict[str, int] = {}
+    for index, name in enumerate(header):
+        key = HEADER_ALIASES.get(_cell_text(name).lower())
+        if key is not None and key not in columns:
+            columns[key] = index
+    if "email" not in columns:
+        raise ImportFileError(
+            "The first row must hold the column names, and one of them "
+            "must be “email”. Start from the downloaded template."
+        )
+
+    rows: list[dict[str, Any]] = []
+    for number, values in enumerate(lines, start=2):
+        cells = {
+            key: _cell_text(values[index] if index < len(values) else None)
+            for key, index in columns.items()
+        }
+        if not any(cells.values()):
+            continue
+        if len(rows) == MAX_ROWS:
+            raise ImportFileError(
+                f"The file has more than {MAX_ROWS} people. Split it into "
+                "several files."
+            )
+        rows.append(
+            {
+                "row": number,
+                "email": cells.get("email", ""),
+                "first_name": cells.get("nombre", ""),
+                "last_name": cells.get("apellido", ""),
+                "role": cells.get("rol", ""),
+            }
+        )
+    return rows
+
+
 def _name_max_length() -> int:
     # AbstractUser's own value; the fallback only satisfies the type checker.
     return User._meta.get_field("first_name").max_length or 150
+
+
+def _email_max_length() -> int:
+    # ``validate_email`` accepts up to 320 characters, the column holds 254:
+    # an address in between would pass the preview and fail the insert.
+    return User._meta.get_field("email").max_length or 254
 
 
 def validate_rows(
@@ -272,6 +349,7 @@ def validate_rows(
     signed preview (role already resolved); both shapes are accepted.
     """
     name_limit = _name_max_length()
+    email_limit = _email_max_length()
     results: list[ImportRow] = []
     for raw in raw_rows:
         email = BaseUserManager.normalize_email(_cell_text(raw.get("email")))
@@ -292,6 +370,10 @@ def validate_rows(
             validate_email(email)
         except ValidationError:
             result.status, result.message = ERROR, "This is not a valid email."
+            continue
+        if len(email) > email_limit:
+            result.status = ERROR
+            result.message = f"Emails can be at most {email_limit} characters long."
             continue
         if result.role not in InstitutionRole.values:
             result.status = ERROR
@@ -390,8 +472,17 @@ def create_users(
 
     Returns every row with its final status and the users created. Either all
     of them are created or, if the database refuses one, none.
+
+    Confirmations run one at a time. ``accounts.User.email`` is unique only
+    as typed, while the import treats ``Ana@x`` and ``ana@x`` as the same
+    person; without the lock, two imports confirmed at once could each see
+    neither and create both. Under it, the second one re-validates after the
+    first has committed, sees the account and skips or refuses the row.
     """
     with transaction.atomic():
+        with connection.cursor() as cursor:
+            # Released when the transaction ends, commit or rollback.
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [IMPORT_LOCK_KEY])
         rows = validate_rows(institution, raw_rows)
         created = []
         for row in rows:
@@ -412,3 +503,47 @@ def create_users(
             )
             created.append(user)
     return rows, created
+
+
+def send_invitations(
+    institution_id: int,
+    user_ids: list[int],
+    *,
+    links: invitations.EmailLinks,
+    operator_id: int,
+) -> None:
+    """Emails the invitation to the users an import created.
+
+    Runs after the confirm response (``api.background``): one SMTP delivery
+    per person, up to ``MAX_ROWS`` of them, would outlast the proxy's timeout
+    and leave the operator with an error page for an import that worked. So
+    nobody is waiting for the outcome, and it is written where the operator
+    can look it up later: the institution's history, under their name, with
+    every address that failed.
+    """
+    institution = Institution.objects.get(pk=institution_id)
+    sent = 0
+    failed: list[str] = []
+    for user in User.objects.filter(pk__in=user_ids).order_by("pk"):
+        try:
+            invitations.send_institution_invitation(user, institution, links=links)
+        except Exception:
+            logger.exception("Failed to send an imported user's invitation")
+            failed.append(user.email)
+        else:
+            sent += 1
+
+    message = f"Sent the dashboard invitation to {sent} imported user(s)."
+    if failed:
+        message += (
+            f" Could not send it to {len(failed)}: {', '.join(failed)}. Send it "
+            "again with “Send dashboard invitation” on the Institutions list."
+        )
+    LogEntry.objects.create(
+        user_id=operator_id,
+        content_type=ContentType.objects.get_for_model(Institution),
+        object_id=str(institution.pk),
+        object_repr=str(institution)[:200],
+        action_flag=CHANGE,
+        change_message=message,
+    )

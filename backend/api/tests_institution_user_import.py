@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import zipfile
 from io import BytesIO
 from unittest import mock
 
@@ -11,7 +12,9 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core import mail, signing
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import Workbook, load_workbook
 
@@ -40,6 +43,22 @@ def xlsx(rows, headers=user_import.HEADERS, sheet_title=user_import.SHEET_TITLE)
     )
 
 
+def repack(upload, replace=None, add=None):
+    """``upload`` with some parts of its ZIP replaced or added."""
+    replace = replace or {}
+    source = zipfile.ZipFile(BytesIO(upload.read()))
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
+        for entry in source.infolist():
+            target.writestr(entry, replace.get(entry.filename, source.read(entry)))
+        for name, data in (add or {}).items():
+            target.writestr(name, data)
+    return SimpleUploadedFile("usuarios.xlsx", buffer.getvalue())
+
+
+# Invitations go out inline, so they are in `mail.outbox` when the request
+# returns; BackgroundInvitationTests covers the deferred path.
+@override_settings(ACCOUNT_EMAILS_IN_BACKGROUND=False)
 class ImportTestBase(TestCase):
     def setUp(self):
         self.superuser = User.objects.create_superuser(
@@ -71,7 +90,9 @@ class ImportTestBase(TestCase):
         data = {"rows": response.context["confirm_form"].initial["rows"]}
         if send_invitations:
             data["send_invitations"] = "on"
-        return self.client.post(self.import_url, data, follow=True)
+        # The invitations are queued on commit, which a TestCase never reaches.
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(self.import_url, data, follow=True)
 
 
 class TemplateDownloadTests(ImportTestBase):
@@ -183,6 +204,17 @@ class PreviewTests(ImportTestBase):
         self.assertIn("already exists", by_row[10].message)
         self.assertIn("at most", by_row[11].message)
 
+    def test_an_email_longer_than_the_column_is_a_row_error(self):
+        # Valid for `validate_email` (up to 320), too long for the 254 column.
+        email = f"{'a' * 64}@{'b' * 63}.{'c' * 63}.{'d' * 63}.example"
+        self.assertGreater(len(email), 254)
+
+        response = self.upload([[email, "", "", ""], ["ok@industria.example"]])
+
+        rows = response.context["preview"]["rows"]
+        self.assertEqual([row.status for row in rows], ["error", "create"])
+        self.assertIn("at most 254", rows[0].message)
+
     def test_english_headers_in_any_order_are_accepted(self):
         response = self.upload(
             [["member", "Ana", "ana@industria.example"]],
@@ -235,6 +267,29 @@ class FileErrorTests(ImportTestBase):
         response = self.upload([])
         self.assertFileError(response, "no people")
 
+    def test_damaged_sheet_xml(self):
+        upload = repack(
+            xlsx([["ana@industria.example", "", "", ""]]),
+            replace={"xl/worksheets/sheet1.xml": b"<worksheet><sheetData><row><c"},
+        )
+        response = self.client.post(self.import_url, {"file": upload})
+        self.assertFileError(response, "could not be read")
+
+    def test_a_file_that_expands_too_much(self):
+        # Compresses to a few kilobytes, unpacks past the limit.
+        padding = b" " * (user_import.MAX_EXPANDED_BYTES + 1)
+        upload = repack(
+            xlsx([["ana@industria.example", "", "", ""]]),
+            add={"xl/padding.xml": padding},
+        )
+        self.assertLess(upload.size, user_import.MAX_FILE_BYTES)
+
+        with mock.patch.object(user_import, "load_workbook") as load_workbook:
+            response = self.client.post(self.import_url, {"file": upload})
+
+        self.assertFileError(response, "once opened")
+        load_workbook.assert_not_called()
+
     def test_too_many_rows(self):
         with mock.patch.object(user_import, "MAX_ROWS", 2):
             response = self.upload([[f"p{i}@industria.example"] for i in range(3)])
@@ -268,11 +323,18 @@ class ConfirmTests(ImportTestBase):
         )
         self.assertRegex(mail.outbox[0].body, re.compile(r"modo=crear&uid=\S+&token="))
         self.assertContains(response, "2 dashboard user(s) created.")
-        self.assertContains(response, "Invitation sent to 2 user(s).")
+        self.assertContains(response, "Sending the invitation to 2 user(s).")
         self.assertTrue(
             LogEntry.objects.filter(
                 object_id=str(self.institution.pk),
                 change_message__contains="Imported 2 dashboard user(s)",
+            ).exists()
+        )
+        self.assertTrue(
+            LogEntry.objects.filter(
+                user=self.superuser,
+                object_id=str(self.institution.pk),
+                change_message="Sent the dashboard invitation to 2 imported user(s).",
             ).exists()
         )
 
@@ -312,13 +374,31 @@ class ConfirmTests(ImportTestBase):
         preview = self.upload([["ana@industria.example", "", "", ""]])
 
         with mock.patch(
-            "api.admin.invitations.send_institution_invitation",
+            "api.user_import.invitations.send_institution_invitation",
             side_effect=OSError("SMTP down"),
         ):
-            response = self.confirm(preview)
+            self.confirm(preview)
 
         self.assertTrue(User.objects.filter(email="ana@industria.example").exists())
-        self.assertContains(response, "could not be sent to ana@industria.example")
+        # Nobody is waiting on the page by then: the history is where it shows.
+        entry = LogEntry.objects.filter(
+            object_id=str(self.institution.pk),
+            change_message__startswith="Sent the dashboard invitation",
+        ).get()
+        self.assertIn(
+            "Could not send it to 1: ana@industria.example", entry.change_message
+        )
+
+    def test_confirmations_are_serialized(self):
+        preview = self.upload([["ana@industria.example", "", "", ""]])
+
+        with CaptureQueriesContext(connection) as queries:
+            self.confirm(preview, send_invitations=False)
+
+        self.assertTrue(
+            any("pg_advisory_xact_lock" in query["sql"] for query in queries),
+            "Two imports confirmed at once must not both create ana@ and Ana@.",
+        )
 
     def test_tampered_preview_is_refused(self):
         response = self.client.post(
@@ -406,3 +486,31 @@ class PermissionTests(ImportTestBase):
     def test_unknown_institution_is_404(self):
         url = reverse("admin:api_institution_import_users", args=[999999])
         self.assertEqual(self.client.get(url).status_code, 404)
+
+
+@override_settings(ACCOUNT_EMAILS_IN_BACKGROUND=True)
+class BackgroundInvitationTests(ImportTestBase):
+    def test_confirm_answers_before_sending(self):
+        preview = self.upload(
+            [["ana@industria.example", "", "", ""], ["beto@industria.example"]]
+        )
+
+        with mock.patch("api.background._executor.submit") as submit:
+            response = self.confirm(preview)
+
+        self.assertRedirects(response, self.change_url)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(submit.call_count, 1)
+        task, args, kwargs = submit.call_args.args[1:]
+        self.assertIs(task, user_import.send_invitations)
+        self.assertEqual(args[0], self.institution.pk)
+        self.assertEqual(
+            sorted(args[1]),
+            sorted(
+                User.objects.filter(
+                    email__in=["ana@industria.example", "beto@industria.example"]
+                ).values_list("pk", flat=True)
+            ),
+        )
+        self.assertEqual(kwargs["operator_id"], self.superuser.pk)
+        self.assertContains(response, "Sending the invitation to 2 user(s).")

@@ -1,11 +1,9 @@
-import logging
-
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.contrib.admin.utils import unquote
 from django.core import signing
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Count, OuterRef, Subquery
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect
@@ -17,6 +15,7 @@ from django.utils.text import slugify
 from accounts.admin_base import ReadOnlyModelAdmin, RoleBasedModelAdmin
 
 from . import invitations, push, user_import
+from .background import run_after_response
 from .forms import (
     InstitutionAlertRuleForm,
     PushBroadcastForm,
@@ -52,8 +51,6 @@ from .models import (
 
 # Shown after every activation/deactivation: the override row is written
 # immediately, but `stations.is_station_on` is only rewritten by the pipeline.
-logger = logging.getLogger(__name__)
-
 DBT_RUN_NOTICE = "Changes to station status require a dbt run to take effect."
 
 # What each action actually does downstream. `stations.is_station_on` is derived
@@ -686,30 +683,27 @@ class InstitutionAdmin(RoleBasedModelAdmin):
             )
             return redirect(redirect_to)
 
-        sent = 0
-        failed = []
-        for user in created:
-            try:
-                invitations.send_institution_invitation(
-                    user, institution, request=request
-                )
-            except Exception:
-                logger.exception("Failed to send an imported user's invitation")
-                failed.append(user.email)
-            else:
-                sent += 1
-        if sent:
-            self.message_user(
-                request, f"Invitation sent to {sent} user(s).", level=messages.SUCCESS
+        # Up to MAX_ROWS deliveries would outlast the proxy's timeout, so they
+        # run after the response; the outcome lands in the history. Queued on
+        # commit so the worker never looks for users not yet visible to it.
+        links = invitations.EmailLinks.for_request(request)
+        user_ids = [user.pk for user in created]
+        transaction.on_commit(
+            lambda: run_after_response(
+                user_import.send_invitations,
+                institution.pk,
+                user_ids,
+                links=links,
+                operator_id=request.user.pk,
             )
-        if failed:
-            self.message_user(
-                request,
-                f"The invitation could not be sent to {', '.join(failed)}. The "
-                "users were created; send it again with “Send dashboard "
-                "invitation” on the Institutions list.",
-                level=messages.ERROR,
-            )
+        )
+        self.message_user(
+            request,
+            f"Sending the invitation to {len(created)} user(s). The result, "
+            "including any address it could not be sent to, is recorded in "
+            "this institution's History.",
+            level=messages.SUCCESS,
+        )
         return redirect(redirect_to)
 
     @admin.display(description="Sensors", ordering="_sensor_count")
