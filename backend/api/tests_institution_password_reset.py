@@ -51,6 +51,10 @@ def uid_for(pk) -> str:
     return urlsafe_base64_encode(force_bytes(pk))
 
 
+# The reset email is sent after the response (api.background); inline here so
+# it is in `mail.outbox`, sent on the test's own connection, when the request
+# returns.
+@override_settings(ACCOUNT_EMAILS_IN_BACKGROUND=False)
 class ThrottleFreeTestCase(APITestCase):
     """Base case that keeps the per-IP reset throttles out of the way.
 
