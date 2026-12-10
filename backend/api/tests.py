@@ -7,6 +7,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from .control_fixtures import publish_for_tests
 from .models import (
     FaqCategory,
     FaqQuestion,
@@ -128,6 +129,10 @@ class BackendEndpointTests(TestCase):
             is_pattern_station=False,
         )
 
+        # Every fixture station is public: these tests are about what the
+        # endpoints return; tests_public_visibility.py covers who sees it.
+        publish_for_tests(self.station, self.region_station_2, self.other_station)
+
         latest_reading_time = datetime(2026, 3, 31, 12, 0, tzinfo=timezone.utc)
         StationReadingsGold.seed_for_tests(
             station=self.station,
@@ -242,10 +247,11 @@ class BackendEndpointTests(TestCase):
     def test_public_export_flag_follows_the_station_code(self):
         """The flag the public page reads to decide whether to offer a download.
 
-        These fixtures carry no `station_code`, so none of them is one of
-        Respira's own sensors and none offers an export. It is advisory only —
-        the export endpoint checks for itself — so the page can be wrong about
-        it without anything being exportable that should not be.
+        These fixtures carry test codes rather than `respira_<locationId>`
+        ones, so none of them is one of Respira's own sensors and none offers
+        an export. It is advisory only — the export endpoint checks for
+        itself — so the page can be wrong about it without anything being
+        exportable that should not be.
         """
         response = self.client.get(reverse("stations-list"))
 
@@ -256,15 +262,23 @@ class BackendEndpointTests(TestCase):
             )
         )
 
-        self.station.station_code = "respira_191355"
-        self.station.update_for_tests()
+        respira_station = Stations.seed_for_tests(
+            id=301,
+            name="Respira: Villa Morra",
+            station_code="respira_191355",
+            region=self.region,
+            latitude=-25.28,
+            longitude=-57.57,
+            is_station_on=True,
+        )
+        publish_for_tests(respira_station)
 
         response = self.client.get(reverse("stations-list"))
         exportable = {
             station["id"]: station["supports_public_export"]
             for station in response.json()
         }
-        self.assertTrue(exportable[self.station.id])
+        self.assertTrue(exportable[respira_station.id])
         self.assertFalse(exportable[self.other_station.id])
 
     def test_station_list_is_ordered_by_id(self):
