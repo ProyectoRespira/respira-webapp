@@ -19,6 +19,14 @@ from django.apps import apps
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
 
+from .control import (
+    CONTROL_SCHEMA,
+    CONTROL_TABLES,
+    CONTROL_VIEWS,
+    ControlTableWriteError,
+    ReadOnlyControlModel,
+    StationCatalog,
+)
 from .gold import WRITABLE_GOLD_TABLES, GoldTableWriteError, ReadOnlyGoldModel
 from .models import (
     InferenceResults,
@@ -43,6 +51,10 @@ GOLD_MODELS = [
 def _owned_tables_by_schema():
     """(django_admin tables, respira_gold tables), from every installed model.
 
+    The respira_control relations are left out of both: they belong to a third
+    schema, listed in ``api.control.CONTROL_TABLES`` / ``CONTROL_VIEWS`` (see
+    ``_control_relations``).
+
     Ownership here is *not* read from search_path — it is derived the same
     way 0019 moves tables: a table belongs to respira_gold when the pipeline
     provisions it, which is usually signalled by the model mixing in
@@ -61,11 +73,26 @@ def _owned_tables_by_schema():
             continue
         for model in app_config.get_models():
             table = model._meta.db_table
+            if table in CONTROL_TABLES or table in CONTROL_VIEWS:
+                continue
             if issubclass(model, ReadOnlyGoldModel) or table in WRITABLE_GOLD_TABLES:
                 respira_gold_tables.add(table)
             else:
                 django_admin_tables.add(table)
     return django_admin_tables, respira_gold_tables
+
+
+def _control_relations():
+    """Every respira_control relation an installed model reflects."""
+    relations = set()
+    for app_config in apps.get_app_configs():
+        if app_config.name not in {"api", "accounts"}:
+            continue
+        for model in app_config.get_models():
+            table = model._meta.db_table
+            if table in CONTROL_TABLES or table in CONTROL_VIEWS:
+                relations.add(table)
+    return relations
 
 
 # Everything that inspects *where* a table physically lives is PostgreSQL-only:
@@ -85,11 +112,45 @@ class SchemaOwnershipContractTests(TestCase):
         # fails, django_admin/respira_gold order would start mattering again
         # exactly like BACKEND_POSTGRES_SCHEMA used to.
         django_admin_tables, respira_gold_tables = _owned_tables_by_schema()
+        control_relations = _control_relations()
         self.assertFalse(django_admin_tables & respira_gold_tables)
-        # Sanity: both sets are non-empty, so the assertion above is actually
+        self.assertFalse(django_admin_tables & control_relations)
+        self.assertFalse(respira_gold_tables & control_relations)
+        # Sanity: the sets are non-empty, so the assertions above are actually
         # exercising real table lists rather than passing vacuously.
         self.assertTrue(django_admin_tables)
         self.assertTrue(respira_gold_tables)
+        self.assertEqual(control_relations, set(CONTROL_TABLES) | set(CONTROL_VIEWS))
+
+    def test_control_models_are_unmanaged(self):
+        # respira-data owns the DDL of respira_control; a managed model here
+        # would have migrations emit CREATE/ALTER against it.
+        for app_config in apps.get_app_configs():
+            for model in app_config.get_models():
+                if model._meta.db_table in _control_relations():
+                    with self.subTest(model=model.__name__):
+                        self.assertFalse(model._meta.managed)
+
+    def test_pipeline_written_control_models_reject_writes(self):
+        with self.assertRaises(ControlTableWriteError):
+            StationCatalog.objects.all().update(name="Tampered")
+        self.assertTrue(issubclass(StationCatalog, ReadOnlyControlModel))
+
+    @requires_postgres
+    def test_control_relations_live_in_respira_control(self):
+        with connection.cursor() as cursor:
+            for relation in _control_relations():
+                cursor.execute(
+                    """
+                    SELECT table_schema FROM information_schema.tables
+                    WHERE table_name = %s
+                      AND table_schema NOT IN ('pg_catalog', 'information_schema')
+                    """,
+                    [relation],
+                )
+                schemas = {row[0] for row in cursor.fetchall()}
+                with self.subTest(relation=relation):
+                    self.assertEqual(schemas, {CONTROL_SCHEMA})
 
     def test_gold_models_are_marked_read_only(self):
         for model in GOLD_MODELS:
@@ -292,3 +353,29 @@ class MigrateNeverTouchesGoldSchemaTests(TransactionTestCase):
 
         after = self._respira_gold_objects()
         self.assertEqual(before, after)
+
+    def _respira_control_objects(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT table_name, column_name, data_type
+                FROM information_schema.columns
+                WHERE table_schema = %s
+                ORDER BY table_name, column_name
+                """,
+                [CONTROL_SCHEMA],
+            )
+            return list(cursor.fetchall())
+
+    def test_migrate_is_a_noop_against_respira_control(self):
+        # Same guarantee for the schema respira-data owns: once it exists,
+        # migrate never touches it (0037 only creates it on a database the
+        # webapp built itself, and never when it is already there).
+        from django.core.management import call_command
+
+        before = self._respira_control_objects()
+        self.assertTrue(before, "expected respira_control to already have columns")
+
+        call_command("migrate", verbosity=0, interactive=False)
+
+        self.assertEqual(before, self._respira_control_objects())

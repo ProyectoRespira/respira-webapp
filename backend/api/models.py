@@ -14,6 +14,19 @@ from django.utils import timezone
 from .aqi import round_aqi
 from .gold import ReadOnlyGoldModel
 
+# The respira_control models live in their own module (see its docstring) and
+# are imported here so Django registers them with the api app.
+from .control import (  # noqa: F401
+    EffectiveStationPolicy,
+    SourcePublicationPolicy,
+    StationCatalog,
+    StationIdRegistry,
+    StationPublicationPolicy,
+    StationPublicationPolicyAudit,
+    StationRouting,
+    StationRoutingRun,
+)
+
 logger = logging.getLogger(__name__)
 
 
