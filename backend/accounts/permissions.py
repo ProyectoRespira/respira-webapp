@@ -21,10 +21,11 @@ from __future__ import annotations
 # "Admin-owned station data" = api.stationdetails, api.stationoverride — the
 # models that replace the operational spreadsheet and the status seed CSV, and
 # the only station data that is editable from the backoffice.
-# "Sensor Leasing data" = api.institution, api.institutioncontract,
-# api.institutionuser — client organizations, their leasing contracts, and the
-# links granting users access to the institutional dashboard; admin-owned
-# like the station data above.
+# "Sensor Leasing data" = api.institution, api.institutiontype,
+# api.institutioncontract, api.institutionuser — client organizations, their
+# kinds (and the panel sections each kind sees by default), their leasing
+# contracts, and the links granting users access to the institutional
+# dashboard; admin-owned like the station data above.
 # "Institutional alerts" = api.institutionalertrule, the configurable alert an
 # operator sets up (admin's "Institution alerts" page), plus the two models it
 # owns. Both of those carry `view` only for the roles that manage alerts, since
@@ -64,6 +65,7 @@ ROLE_GROUP_PERMISSIONS: dict[str, object] = {
         ("api", "stationdetails"): ["add", "change", "view"],
         ("api", "stationoverride"): ["add", "change", "delete", "view"],
         ("api", "institution"): ["add", "change", "delete", "view"],
+        ("api", "institutiontype"): ["add", "change", "delete", "view"],
         ("api", "institutioncontract"): ["add", "change", "delete", "view"],
         ("api", "institutionuser"): ["add", "change", "delete", "view"],
         ("api", "institutionalert"): ["add", "change", "delete", "view"],
@@ -85,6 +87,7 @@ ROLE_GROUP_PERMISSIONS: dict[str, object] = {
         ("api", "stationdetails"): ["add", "change", "view"],
         ("api", "stationoverride"): ["add", "change", "view"],
         ("api", "institution"): ["add", "change", "view"],
+        ("api", "institutiontype"): ["add", "change", "view"],
         ("api", "institutioncontract"): ["add", "change", "view"],
         ("api", "institutionuser"): ["add", "change", "view"],
         ("api", "institutionalert"): ["add", "change", "view"],
@@ -103,6 +106,7 @@ ROLE_GROUP_PERMISSIONS: dict[str, object] = {
         ("api", "stationdetails"): ["view"],
         ("api", "stationoverride"): ["view"],
         ("api", "institution"): ["view"],
+        ("api", "institutiontype"): ["view"],
         ("api", "institutioncontract"): ["view"],
         ("api", "institutionuser"): ["view"],
         ("api", "institutionalert"): ["view"],

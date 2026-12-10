@@ -29,8 +29,8 @@ import { DownloadCard } from "./DownloadCard";
 import { PanelSidebar } from "./PanelSidebar";
 import { SummaryPage, type AlertsFeed } from "./SummaryPage";
 import {
-  PANEL_PAGES,
   PAGE_TITLE,
+  institutionPages,
   pageFromHash,
   type PanelPage,
 } from "./panel-pages";
@@ -234,7 +234,11 @@ export function DashboardSections({
   // Asked for here as well as on the pages that draw it, so the menu knows
   // whether there is an analysis to offer. Shared through the hook's cache.
   const week = useReadings(stationId, "7d");
-  const pages = PANEL_PAGES.filter(
+  // The pages set for this institution in the admin. A hash naming one it
+  // does not have (an old link, a page switched off since) opens its first.
+  const allowed = institutionPages(institution?.sections);
+  const shown = allowed.includes(page) ? page : allowed[0];
+  const pages = allowed.filter(
     (id) => id !== "analisis" || week.status !== "unavailable",
   );
 
@@ -245,7 +249,7 @@ export function DashboardSections({
       <PanelSidebar
         institutionName={name}
         pages={dashboard ? pages : []}
-        page={page}
+        page={shown}
         onNavigate={navigate}
         alertsBadge={recentAlerts}
         sensors={dashboard ? dashboardSensors(dashboard) : []}
@@ -264,7 +268,7 @@ export function DashboardSections({
             tabIndex={-1}
             className="m-0 font-serif text-[26px] font-black leading-tight outline-none md:text-[30px]"
           >
-            {dashboard ? copy[PAGE_TITLE[page]] : copy.panelName}
+            {dashboard ? copy[PAGE_TITLE[shown]] : copy.panelName}
           </h1>
           {dashboard && (
             <p className="m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[#4A4541]">
@@ -337,18 +341,19 @@ export function DashboardSections({
 
         {dashboard && (
           <div className="flex flex-col gap-5">
-            {page === "resumen" && (
+            {shown === "resumen" && (
               <SummaryPage
                 stationId={dashboard.sensor.id}
                 airQuality={dashboard.air_quality}
                 limits={institution?.limits}
                 kind={kind}
                 alerts={alerts}
+                pages={allowed}
                 onNavigate={navigate}
                 lang={lang}
               />
             )}
-            {page === "analisis" && (
+            {shown === "analisis" && (
               <AnalysisPage
                 stationId={dashboard.sensor.id}
                 current={dashboard.current}
@@ -357,7 +362,7 @@ export function DashboardSections({
                 lang={lang}
               />
             )}
-            {page === "bitacora" && (
+            {shown === "bitacora" && (
               <ActionLogPanel
                 stationId={dashboard.sensor.id}
                 stationName={dashboard.sensor.name}
@@ -366,14 +371,14 @@ export function DashboardSections({
                 lang={lang}
               />
             )}
-            {page === "alertas" && (
+            {shown === "alertas" && (
               <AlertsPage
                 config={dashboard.alert_config}
                 stationId={dashboard.sensor.id}
                 lang={lang}
               />
             )}
-            {page === "descargas" && (
+            {shown === "descargas" && (
               <DownloadCard
                 lang={lang}
                 contract={contractForStation(institution, dashboard.sensor.id)}

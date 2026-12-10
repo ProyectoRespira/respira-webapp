@@ -16,6 +16,7 @@ from django.test import TestCase
 from .models import (
     Institution,
     InstitutionContract,
+    InstitutionType,
     InstitutionUser,
     Regions,
     Stations,
@@ -30,7 +31,7 @@ class InstitutionModelTests(TestCase):
         institution = Institution.objects.create(
             legal_name="Colegio San Jose S.A.",
             display_name="Colegio San Jose",
-            institution_type="school",
+            institution_type=InstitutionType.objects.get(code="colegio"),
             contact_name="Maria Gonzalez",
             contact_email="maria@colegiosanjose.edu.py",
             contact_phone="+595 981 000000",
@@ -42,7 +43,7 @@ class InstitutionModelTests(TestCase):
         institution.refresh_from_db()
         self.assertEqual(institution.legal_name, "Colegio San Jose S.A.")
         self.assertEqual(institution.display_name, "Colegio San Jose")
-        self.assertEqual(institution.institution_type, "school")
+        self.assertEqual(institution.institution_type.code, "colegio")
         self.assertEqual(institution.contact_name, "Maria Gonzalez")
         self.assertEqual(institution.contact_email, "maria@colegiosanjose.edu.py")
         self.assertEqual(institution.contact_phone, "+595 981 000000")

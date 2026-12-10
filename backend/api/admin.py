@@ -18,6 +18,8 @@ from . import invitations, push, user_import
 from .background import run_after_response
 from .forms import (
     InstitutionAlertRuleForm,
+    InstitutionForm,
+    InstitutionTypeForm,
     PushBroadcastForm,
     StationStatusOverrideForm,
     UserImportConfirmForm,
@@ -36,8 +38,10 @@ from .models import (
     InstitutionAlertRule,
     InstitutionAlertRuleState,
     InstitutionContract,
+    InstitutionType,
     InstitutionUser,
     MadesPmLimits,
+    PanelSection,
     PushBroadcast,
     PushNotificationWindow,
     Regions,
@@ -463,10 +467,42 @@ class InstitutionContractInline(admin.TabularInline):
     show_change_link = True
 
 
+def section_names(keys):
+    """Panel section keys as the labels staff read in the admin."""
+    labels = dict(PanelSection.choices)
+    return ", ".join(labels.get(key, key) for key in keys)
+
+
+@admin.register(InstitutionType)
+class InstitutionTypeAdmin(RoleBasedModelAdmin):
+    """Kinds of institution and the panel sections each one sees by default."""
+
+    form = InstitutionTypeForm
+    list_display = ("name", "code", "default_sections", "institution_count")
+    search_fields = ("name", "code")
+    ordering = ("name",)
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(_institution_count=Count("institutions"))
+        )
+
+    @admin.display(description="Default sections")
+    def default_sections(self, obj):
+        return section_names(obj.sections)
+
+    @admin.display(description="Institutions", ordering="_institution_count")
+    def institution_count(self, obj):
+        return obj._institution_count
+
+
 @admin.register(Institution)
 class InstitutionAdmin(RoleBasedModelAdmin):
     """Client organizations in the Sensor Leasing program."""
 
+    form = InstitutionForm
     list_display = (
         "legal_name",
         "display_name",
@@ -475,11 +511,23 @@ class InstitutionAdmin(RoleBasedModelAdmin):
         "sensor_count",
     )
     list_filter = ("institution_type", "city")
+    list_select_related = ("institution_type",)
     search_fields = ("legal_name", "display_name", "contact_name", "contact_email")
     ordering = ("legal_name",)
     inlines = (InstitutionContractInline, InstitutionUserInline)
+    readonly_fields = ("panel_sections_now",)
     fieldsets = (
         (None, {"fields": ("legal_name", "display_name", "institution_type")}),
+        (
+            "Panel sections",
+            {
+                "description": (
+                    "Which pages the institutional panel shows. By default "
+                    "the ones set on the institution's type."
+                ),
+                "fields": ("customize_sections", "sections", "panel_sections_now"),
+            },
+        ),
         (
             "Contact",
             {"fields": ("contact_name", "contact_email", "contact_phone")},
@@ -492,6 +540,14 @@ class InstitutionAdmin(RoleBasedModelAdmin):
 
     change_form_template = "admin/api/institution/change_form.html"
     import_users_template = "admin/api/institution/import_users.html"
+
+    @admin.display(description="Shown now")
+    def panel_sections_now(self, obj):
+        """What the panel shows as saved, whether from the type or custom."""
+        if obj is None or obj.pk is None:
+            return "—"
+        source = "custom" if obj.sections is not None else "from its type"
+        return f"{section_names(obj.panel_sections())} ({source})"
 
     def get_queryset(self, request):
         # Annotated so `sensor_count` costs one query for the whole changelist
