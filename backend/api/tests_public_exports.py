@@ -29,6 +29,7 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from .airgradient import AirGradientError, FetchResult
 from .exports import REPORT_TIME_ZONE
+from .control_fixtures import publish_for_tests
 from .models import Regions, StationDetails, Stations
 from .public_exports import (
     FORMAT_PARAM,
@@ -104,6 +105,9 @@ class PublicExportTestCase(APITestCase):
             longitude=-57.51,
             is_station_on=True,
         )
+
+        # Only a public sensor is exported (see tests_public_visibility).
+        publish_for_tests(self.station, self.foreign_station)
 
         self.today = datetime.now(dt_timezone.utc).astimezone(REPORT_TIME_ZONE).date()
         # Three consecutive recent days, comfortably inside the free tier.
@@ -190,6 +194,7 @@ class EligibilityTests(PublicExportTestCase):
             longitude=-57.57674,
             is_station_on=True,
         )
+        publish_for_tests(va_station)
         captured = self.stub()
 
         detail = self.client.get(
@@ -456,6 +461,7 @@ class IsolationTests(PublicExportTestCase):
             station_code="respira_192812",
             is_station_on=True,
         )
+        publish_for_tests(eligible_other)
         captured = self.stub()
 
         self.client.get(self.url(eligible_other))

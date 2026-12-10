@@ -36,6 +36,7 @@ from .models import (
     latest_station_aqi,
     user_role,
 )
+from .public_visibility import public_stations_for
 
 User = get_user_model()
 
@@ -84,8 +85,17 @@ class StationSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(OpenApiTypes.FLOAT)
     def get_aqi_pm2_5(self, obj) -> float | None:
+        # Only a reading from on or after the station's publish date: an older
+        # one predates the station being public, even if gold still holds it.
+        published_from = public_stations_for(self.context.get("request")).publish_from(
+            obj.id
+        )
+        if published_from is None:
+            return None
         last_reading = (
-            StationReadingsGold.objects.filter(station_id=obj.id)
+            StationReadingsGold.objects.filter(
+                station_id=obj.id, date_utc__gte=published_from
+            )
             .order_by("-date_utc")
             .first()
         )
@@ -955,12 +965,20 @@ class DeviceFollowerSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    @staticmethod
-    def _station(obj):
+    def _station(self, obj):
         # Cached on the instance so the two method fields below resolve the
         # station once per response instead of querying twice.
+        #
+        # Only a public station resolves: a followed station that has since
+        # been made private reads as gone, so this unauthenticated endpoint
+        # does not keep naming it.
         if not hasattr(obj, "_resolved_station"):
-            obj._resolved_station = obj.station
+            public = public_stations_for(self.context.get("request"))
+            obj._resolved_station = (
+                public.stations().filter(station_code=obj.station_code).first()
+                if obj.station_code
+                else None
+            )
         return obj._resolved_station
 
     @extend_schema_field(OpenApiTypes.INT)
@@ -1005,6 +1023,19 @@ class DeviceInstallationSerializer(serializers.ModelSerializer):
         return obj.follows.count()
 
 
+class PublicStationField(serializers.PrimaryKeyRelatedField):
+    """A station id that must name a station the public API shows right now.
+
+    A private station is rejected exactly like an id that does not exist, so
+    the response does not reveal it. ``queryset`` stays declared for the
+    OpenAPI schema; validation uses :meth:`get_queryset`, which is read per
+    request.
+    """
+
+    def get_queryset(self):
+        return public_stations_for(self.context.get("request")).stations()
+
+
 class DeviceFollowerWriteSerializer(serializers.Serializer):
     """Validates a follow request from a mobile installation.
 
@@ -1024,7 +1055,7 @@ class DeviceFollowerWriteSerializer(serializers.Serializer):
             "X-Installation-Id header instead, which is preferred."
         ),
     )
-    station = serializers.PrimaryKeyRelatedField(
+    station = PublicStationField(
         queryset=Stations.objects.all(),
         help_text="Id of the station to follow.",
     )
