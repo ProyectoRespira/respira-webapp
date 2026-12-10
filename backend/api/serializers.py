@@ -2,7 +2,7 @@ from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
@@ -18,6 +18,7 @@ from .models import (
     FaqQuestion,
     Institution,
     InstitutionAlert,
+    InstitutionAlertRule,
     InstitutionContract,
     InstitutionRole,
     MadesPmLimits,
@@ -35,6 +36,7 @@ from .models import (
     latest_station_aqi,
     user_role,
 )
+from .push import reachable_device_counts
 
 User = get_user_model()
 
@@ -636,6 +638,182 @@ class InstitutionAlertSerializer(serializers.ModelSerializer):
     def get_is_resolved(self, obj) -> bool:
         """``resolved_at`` is left empty while the event is still ongoing."""
         return obj.resolved_at is not None
+
+
+class _ContractedStationField(serializers.PrimaryKeyRelatedField):
+    """A station id, resolved only among the caller's own contracted sensors.
+
+    The queryset is narrowed *before* the id is looked up, so a station that
+    exists but belongs to another institution fails exactly like one that does
+    not exist at all: the posted id is a filter over the caller's contracts,
+    never a lookup across the platform. With shared sensors there is no longer
+    a unique index keeping institutions apart, so this is what does.
+    """
+
+    default_error_messages = {
+        **serializers.PrimaryKeyRelatedField.default_error_messages,
+        "does_not_exist": "This station is not assigned to your institution.",
+    }
+
+    def get_queryset(self):
+        institution = self.parent._institution()
+        return Stations.objects.filter(pk__in=get_institution_station_ids(institution))
+
+
+class InstitutionAlertRuleSerializer(serializers.ModelSerializer):
+    """An institution's own alert rule, as the panel lists and creates it.
+
+    Create and read only. ``institution`` is never a field: it is taken from
+    the caller's session, so a rule can only ever be created for the caller's
+    own institution. ``is_active`` may be set when creating (a rule created
+    paused), but after that it changes only through the view's ``pause`` /
+    ``resume`` actions — the panel has no edit form, and a serializer that
+    accepted partial updates would quietly become one.
+
+    The read-only state fields answer the panel's "who receives it, and has it
+    gone off?" without a second request:
+
+    * ``recipient_devices`` — devices that would receive this rule's
+      notification right now: the station's followers in the mobile app that
+      hold a push token. Followers are anonymous installations, so a count is
+      all there is to show.
+    * ``is_firing`` / ``last_notified_at`` — whether the rule is holding an
+      episode open (it notified and the air has not yet fallen back through
+      the rearm band), and when it last notified.
+    """
+
+    # The AQI scale tops out at 500 and a rule fires on a reading *strictly*
+    # above its threshold, so 500 or more could never fire; 0 would fire on
+    # practically every reading. Both are refused here rather than saved as a
+    # rule that silently never (or always) goes off. The model stays looser on
+    # purpose, so existing rows and the admin are unaffected.
+    THRESHOLD_MIN = 1
+    THRESHOLD_MAX = 499
+
+    station = _ContractedStationField(queryset=Stations.objects.none())
+    station_name = serializers.CharField(source="station.name", read_only=True)
+    threshold = serializers.IntegerField(
+        min_value=THRESHOLD_MIN,
+        max_value=THRESHOLD_MAX,
+        help_text=(
+            "AQI value above which the station's followers are notified "
+            f"({THRESHOLD_MIN}–{THRESHOLD_MAX})."
+        ),
+    )
+    is_firing = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the rule has notified and the air has not yet fallen back "
+            "below the re-arm band, so it will not notify again until it does."
+        )
+    )
+    last_notified_at = serializers.SerializerMethodField(
+        help_text="When the rule last notified; `null` if it never has."
+    )
+    recipient_devices = serializers.SerializerMethodField(
+        help_text=(
+            "How many devices would receive this rule's notification now: "
+            "the sensor's followers in the mobile app that can receive pushes."
+        )
+    )
+
+    class Meta:
+        model = InstitutionAlertRule
+        fields = [
+            "id",
+            "station",
+            "station_name",
+            "threshold",
+            "push_title",
+            "push_body",
+            "is_active",
+            "is_firing",
+            "last_notified_at",
+            "recipient_devices",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+        extra_kwargs = {
+            "push_body": {
+                "help_text": (
+                    "Notification body. `{station}` is replaced with the "
+                    "station's name when it is sent."
+                )
+            },
+            "is_active": {
+                "help_text": (
+                    "Whether the rule is running (`true`) or paused (`false`). "
+                    "Defaults to `true` on create."
+                )
+            },
+        }
+
+    def _institution(self):
+        """The caller's institution, resolved from the request — never the payload."""
+        institution = self.context.get("institution")
+        if institution is not None:
+            return institution
+        request = self.context.get("request")
+        return get_institution_for_user(getattr(request, "user", None))
+
+    def _state(self, obj):
+        # A rule that has never been evaluated has no state row yet; it is
+        # idle, which is what the defaults below report.
+        return getattr(obj, "state", None)
+
+    @extend_schema_field(OpenApiTypes.BOOL)
+    def get_is_firing(self, obj) -> bool:
+        state = self._state(obj)
+        return bool(state and state.is_firing)
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_last_notified_at(self, obj):
+        state = self._state(obj)
+        if state is None or state.last_notified_at is None:
+            return None
+        return serializers.DateTimeField().to_representation(state.last_notified_at)
+
+    @extend_schema_field(OpenApiTypes.INT)
+    def get_recipient_devices(self, obj) -> int:
+        # A list passes every station's count in at once (one grouped query);
+        # a single rule — created, paused, resumed — counts its own station.
+        code = obj.station.station_code
+        counts = self.context.get("recipient_devices")
+        if counts is None:
+            counts = reachable_device_counts([code])
+        return counts.get(code, 0)
+
+    def validate(self, attrs):
+        """Refuse a second rule at the same threshold on the same sensor.
+
+        The model's unique constraint includes ``institution``, which is not a
+        serializer field, so DRF cannot derive this check from it; without it
+        the duplicate would surface as a 500 from the database instead of a
+        400 naming the field. Scoped to the caller's own rules: another
+        institution sharing the sensor may hold a rule at the same threshold.
+        """
+        duplicate = InstitutionAlertRule.objects.filter(
+            institution=self._institution(),
+            station=attrs["station"],
+            threshold=attrs["threshold"],
+        ).exists()
+        if duplicate:
+            raise serializers.ValidationError(
+                {"threshold": ("This sensor already has an alert at this threshold.")}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        validated_data["institution"] = self._institution()
+        try:
+            # Its own savepoint, so a lost race with a concurrent create is a
+            # 400 like the check above instead of a broken transaction.
+            with transaction.atomic():
+                return super().create(validated_data)
+        except IntegrityError:
+            raise serializers.ValidationError(
+                {"threshold": "This sensor already has an alert at this threshold."}
+            )
 
 
 class InstitutionNotificationSerializer(serializers.Serializer):

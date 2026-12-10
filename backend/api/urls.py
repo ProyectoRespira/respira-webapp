@@ -16,6 +16,7 @@ from .views import (
     DeviceFollowerView,
     DeviceInstallationView,
     FaqListView,
+    InstitutionAlertRuleViewSet,
     InstitutionViewSet,
     StationViewset,
     RegionViewset,
@@ -35,6 +36,8 @@ router.register(r"institution", InstitutionViewSet, basename="institution")
 # entry matches any single path segment as a pk, so "institution/actions/"
 # would be swallowed by institution-detail depending on registration order.
 router.register(r"action-logs", ActionLogViewSet, basename="action-logs")
+# Top-level for the same reason as action-logs.
+router.register(r"alert-rules", InstitutionAlertRuleViewSet, basename="alert-rules")
 
 urlpatterns = [
     # Not router-registered: the collection has to answer DELETE as well as

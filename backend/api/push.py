@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import requests
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count
 from django.utils import timezone
 
 from .aqi import classify_aqi
@@ -294,6 +295,30 @@ def _tokens_following(station_code: str) -> list[str]:
         .distinct()
     )
     return list(tokens)
+
+
+def reachable_device_counts(station_codes) -> dict[str, int]:
+    """How many devices an alert on each of ``station_codes`` would reach.
+
+    The count behind "who receives" in the institutional panel. Kept here,
+    next to :func:`_tokens_following`, and counted the same way — distinct
+    non-empty tokens of the installations following the code — so the number
+    an institution is shown is the number of messages a firing rule would
+    actually send, not a follower count that includes devices without a token.
+
+    One grouped query for every code at once, so a list of rules does not
+    issue a count per row. Codes nobody follows are absent from the result.
+    """
+    codes = [code for code in set(station_codes) if code]
+    if not codes:
+        return {}
+    rows = (
+        DeviceInstallation.objects.filter(follows__station_code__in=codes)
+        .exclude(push_token="")
+        .values("follows__station_code")
+        .annotate(devices=Count("push_token", distinct=True))
+    )
+    return {row["follows__station_code"]: row["devices"] for row in rows}
 
 
 def _message(
