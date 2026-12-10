@@ -9,6 +9,7 @@ from .exports import (
     InstitutionReportMonthsView,
 )
 from .invitations import InstitutionActivateView
+from .mobile_auth import MobileTokenView
 from .public_exports import PublicStationExportView
 from .views import (
     ActionLogViewSet,
@@ -79,12 +80,13 @@ urlpatterns = [
         name="institution-raw-export",
     ),
     # Under `auth/` rather than `institution/`: it is reached before there is
-    # a session, and the mobile token login (`auth/token/`) will sit next to it.
+    # a session, and the mobile token login (`auth/token/`) sits next to it.
     path(
         r"auth/activate/",
         InstitutionActivateView.as_view(),
         name="auth-activate",
     ),
+    path(r"auth/token/", MobileTokenView.as_view(), name="auth-token"),
     path(r"", include(router.urls)),
     path(r"faq/", FaqListView.as_view(), name="faq"),
     path(r"map/", MapViewset.as_view(), name="map"),

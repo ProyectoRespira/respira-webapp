@@ -98,6 +98,9 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "corsheaders",
     "rest_framework",
+    # Tokens for the mobile app (api.mobile_auth). Its table lands in
+    # django_admin like every other Django-owned table (search_path below).
+    "rest_framework.authtoken",
     "drf_spectacular",
     "axes",
     "accounts",
@@ -143,6 +146,12 @@ REST_FRAMEWORK = {
         "public_export": _env_str("BACKEND_PUBLIC_EXPORT_THROTTLE", "10/hour"),
     },
 }
+
+# How long a mobile app token (api.mobile_auth) is valid, in days, counted from
+# when it was issued. Absolute rather than sliding: using the app does not
+# extend it, so a token copied off a phone stops working on its own. Long
+# enough that an institution's staff are not asked to log in every week.
+MOBILE_TOKEN_TTL_DAYS = _env_int("BACKEND_MOBILE_TOKEN_TTL_DAYS", 30)
 
 # How many stations one installation may follow (api.views.DeviceFollowerView).
 # A bound on abuse of an unauthenticated endpoint rather than a product limit,

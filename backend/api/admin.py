@@ -12,9 +12,12 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.text import slugify
 
+from rest_framework.authtoken.admin import TokenAdmin
+from rest_framework.authtoken.models import TokenProxy
+
 from accounts.admin_base import ReadOnlyModelAdmin, RoleBasedModelAdmin
 
-from . import invitations, push, user_import
+from . import invitations, mobile_auth, push, user_import
 from .background import run_after_response
 from .forms import (
     InstitutionAlertRuleForm,
@@ -1824,4 +1827,31 @@ class MadesPmLimitsAdmin(RoleBasedModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         """Never: a blank field is how a limit is marked unconfirmed."""
+        return False
+
+
+# DRF registers its own admin for the mobile app's tokens
+# (rest_framework.authtoken.admin), which lists every token's key: a live
+# credential anyone reading the page could sign in with. Replaced by one that
+# never shows the key and only offers what support needs — seeing who has a
+# token and until when, and revoking it. Issuing one is the login's job
+# (api.mobile_auth), so there is no add or edit. No role in the permission
+# matrix (accounts.permissions) grants it, so only superadmins see it.
+admin.site.unregister(TokenProxy)
+
+
+@admin.register(TokenProxy)
+class MobileTokenAdmin(TokenAdmin):
+    list_display = ("user", "created", "expires_at")
+    fields = ("user", "created", "expires_at")
+    readonly_fields = ("user", "created", "expires_at")
+
+    @admin.display(description="Expires")
+    def expires_at(self, obj):
+        return mobile_auth.token_expires_at(obj)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False

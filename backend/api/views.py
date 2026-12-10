@@ -24,7 +24,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import generics, mixins, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -58,6 +58,7 @@ from .models import (
     latest_station_readings,
     resolve_institution_station,
 )
+from .mobile_auth import SESSION_AUTHENTICATION_CLASSES, TokenOrSessionMixin
 from .pagination import StandardResultsSetPagination
 from .permissions import (
     IsAdminRole,
@@ -1075,7 +1076,7 @@ def _send_password_recovery_emails(
 
 
 @extend_schema(tags=["Institutional Dashboard"])
-class InstitutionViewSet(ReadOnlyModelViewSet):
+class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
     """Self-service, read-only view of an institution's own dashboard data.
 
     Distinct from the Django Admin's Institution CRUD (backoffice-only,
@@ -1088,6 +1089,10 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
     object-level permissions per row — while ``retrieve`` relies on
     ``IsOwnInstitution`` so requesting another institution's id by pk still
     returns 403 rather than leaking its existence via a 200.
+
+    The read actions also accept the mobile app's token
+    (``TokenOrSessionMixin``); login, logout and password recovery stay on
+    the session classes alone (``SESSION_AUTHENTICATION_CLASSES``).
     """
 
     serializer_class = InstitutionSerializer
@@ -1395,7 +1400,12 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         request=InstitutionLoginSerializer,
         responses=InstitutionSerializer,
     )
-    @action(detail=False, methods=["post"], permission_classes=[AllowAny])
+    @action(
+        detail=False,
+        methods=["post"],
+        permission_classes=[AllowAny],
+        authentication_classes=SESSION_AUTHENTICATION_CLASSES,
+    )
     def login(self, request, *args, **kwargs):
         """Authenticate and start a session, same as the admin login form.
 
@@ -1429,7 +1439,11 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         )
 
     @extend_schema(summary="Log out of the institutional dashboard")
-    @action(detail=False, methods=["post"])
+    @action(
+        detail=False,
+        methods=["post"],
+        authentication_classes=SESSION_AUTHENTICATION_CLASSES,
+    )
     def logout(self, request, *args, **kwargs):
         auth_logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -1454,6 +1468,7 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         methods=["post"],
         url_path="password-reset",
         permission_classes=[AllowAny],
+        authentication_classes=SESSION_AUTHENTICATION_CLASSES,
         throttle_classes=[ClientIPScopedRateThrottle],
         throttle_scope="password_reset",
         serializer_class=InstitutionPasswordResetSerializer,
@@ -1497,6 +1512,7 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         methods=["post"],
         url_path="password-reset/confirm",
         permission_classes=[AllowAny],
+        authentication_classes=SESSION_AUTHENTICATION_CLASSES,
         throttle_classes=[ClientIPScopedRateThrottle],
         throttle_scope="password_reset_confirm",
         serializer_class=InstitutionPasswordResetConfirmSerializer,
@@ -1554,7 +1570,12 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
     ),
 )
 @extend_schema(tags=["Institutional Dashboard"])
-class ActionLogViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericViewSet):
+class ActionLogViewSet(
+    TokenOrSessionMixin,
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    GenericViewSet,
+):
     """Create and list an institution's record of actions taken.
 
     Deliberately create + list only: the action history is an audit trail, so
@@ -1571,6 +1592,10 @@ class ActionLogViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericVi
     sensor's merged together. As everywhere else, the id is resolved against
     the caller's own contracts: one that is not theirs matches nothing instead
     of widening the list.
+
+    The mobile app's token reads the history but does not write to it: the
+    app has no screen that records actions, so ``create`` stays on the
+    session classes the web panel uses (see ``get_authenticators``).
     """
 
     serializer_class = ActionLogSerializer
@@ -1579,6 +1604,13 @@ class ActionLogViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericVi
     permission_classes = [IsAuthenticated, IsInstitutionUser, IsInstitutionAdmin]
     pagination_class = StandardResultsSetPagination
     http_method_names = ["get", "post"]
+
+    def get_authenticators(self):
+        # A POST with a token is then simply unauthenticated: 403, not the 401
+        # that would make the app throw away a token that is still good.
+        if getattr(self.request, "method", "GET") in SAFE_METHODS:
+            return super().get_authenticators()
+        return [auth() for auth in SESSION_AUTHENTICATION_CLASSES]
 
     def get_queryset(self):
         institution = get_institution_for_user(self.request.user)
