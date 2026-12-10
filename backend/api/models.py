@@ -107,6 +107,43 @@ class Stations(ReadOnlyGoldModel):
         return (self.latitude, self.longitude)
 
 
+def station_code_field() -> models.CharField:
+    """The ``station_code`` column every operational model carries beside ``station``.
+
+    The six models that point at a station (:class:`StationDetails`,
+    :class:`InstitutionContract`, :class:`InstitutionAlert`,
+    :class:`InstitutionAlertRule`, :class:`PushBroadcast`, :class:`ActionLog`)
+    do so through a FK to ``stations.id``. That id is served by gold, which
+    will stop listing private stations, so the link has to move to the
+    station's code, the key :class:`DeviceFollower` and
+    :class:`StationOverride` already use.
+
+    The move happens in two steps so it can be rolled back. This column is
+    added next to ``station`` and filled by the ``backfill_station_codes``
+    command, which reads the code for each ``station_id`` from respira-data's
+    station id registry. Nothing reads the column yet, and ``station`` stays
+    the field the application uses until the cutover switches the readers
+    and drops the FK. That command's ``--check`` is what the cutover has to
+    pass first (see :mod:`api.station_codes`).
+
+    ``editable=False`` because the code is copied, never chosen: the admin
+    forms (some use ``fields = "__all__"``) would otherwise offer a free-text
+    box that could disagree with the station selected right next to it.
+    Blank means "not resolved yet", hence ``default=""`` rather than NULL, the
+    same convention as :attr:`Stations.station_code`.
+    """
+    return models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        editable=False,
+        help_text=(
+            "The station's stable code, copied from the station id registry "
+            "by the backfill_station_codes command. Blank until resolved."
+        ),
+    )
+
+
 class StationDetails(models.Model):
     """Operational and contact information for a station, owned by the backend.
 
@@ -119,10 +156,10 @@ class StationDetails(models.Model):
     that run or be dropped with CASCADE. The one-to-one relationship (and its
     unique index) is enforced at the Django level instead.
 
-    Note that ``stations.id`` is itself derived from a ``row_number()`` in dbt
-    (``int_station_id_map``), so ids shift when a station is added. Re-linking
-    details after such a shift requires exposing the stable ``station_code`` on
-    the gold ``stations`` model — tracked separately in respira-data.
+    ``stations.id`` used to come from a ``row_number()`` in dbt and shift when
+    a station was added. respira-data now keeps it stable through its station
+    id registry, and ``station_code`` (see :func:`station_code_field`) is the
+    key this record moves to once gold stops listing every station.
     """
 
     station = models.OneToOneField(
@@ -131,6 +168,7 @@ class StationDetails(models.Model):
         db_constraint=False,
         related_name="details",
     )
+    station_code = station_code_field()
     serial_number = models.CharField(max_length=255, blank=True)
     sensor_type = models.CharField(max_length=255, blank=True)
     model = models.CharField(max_length=255, blank=True)
@@ -334,6 +372,7 @@ class InstitutionContract(models.Model):
         db_constraint=False,
         related_name="institution_contracts",
     )
+    station_code = station_code_field()
     contract_status = models.CharField(
         max_length=20,
         choices=ContractStatus.choices,
@@ -575,6 +614,7 @@ class InstitutionAlert(models.Model):
         db_constraint=False,
         related_name="institution_alerts",
     )
+    station_code = station_code_field()
     aqi_value = models.FloatField(
         help_text="AQI reading that triggered the alert.",
     )
@@ -651,6 +691,7 @@ class InstitutionAlertRule(models.Model):
         db_constraint=False,
         related_name="institution_alert_rules",
     )
+    station_code = station_code_field()
     threshold = models.PositiveIntegerField(
         help_text=(
             "AQI value above which this rule notifies the station's followers. "
@@ -843,6 +884,7 @@ class PushBroadcast(models.Model):
         related_name="broadcasts",
         help_text="Set when notifying one sensor's followers.",
     )
+    station_code = station_code_field()
     push_title = models.CharField(max_length=100)
     push_body = models.TextField(max_length=500)
     recipients = models.PositiveIntegerField(
@@ -907,6 +949,7 @@ class ActionLog(models.Model):
         db_constraint=False,
         related_name="action_logs",
     )
+    station_code = station_code_field()
     alert = models.ForeignKey(
         "InstitutionAlert",
         on_delete=models.SET_NULL,
