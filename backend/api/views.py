@@ -1,4 +1,5 @@
 import ipaddress
+import logging
 import uuid
 from collections import defaultdict
 from datetime import timedelta
@@ -47,6 +48,7 @@ from .models import (
     InferenceRuns,
     Institution,
     InstitutionAlert,
+    InstitutionAlertRule,
     PushBroadcast,
     RegionReadings,
     Regions,
@@ -55,6 +57,7 @@ from .models import (
     UserRole,
     get_institution_contracts,
     get_institution_for_user,
+    get_institution_station_ids,
     latest_station_readings,
     resolve_institution_station,
 )
@@ -65,7 +68,8 @@ from .permissions import (
     IsInstitutionUser,
     IsOwnInstitution,
 )
-from .push import catch_up_follower
+from .push import catch_up_follower, evaluate_rule, reachable_device_counts
+from .push import is_configured as push_is_configured
 from .serializers import (
     ActionLogSerializer,
     AdminUserCreateSerializer,
@@ -78,6 +82,7 @@ from .serializers import (
     FaqCategorySerializer,
     ForecastSerializer,
     HealthSerializer,
+    InstitutionAlertRuleSerializer,
     InstitutionAlertSerializer,
     InstitutionDashboardSerializer,
     InstitutionLoginSerializer,
@@ -91,6 +96,8 @@ from .serializers import (
     StationSerializer,
 )
 from .throttling import ClientIPScopedRateThrottle
+
+logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
@@ -1612,6 +1619,241 @@ class ActionLogViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericVi
 
     def perform_create(self, serializer):
         serializer.save(institution=get_institution_for_user(self.request.user))
+
+
+_ALERT_RULE_ADMIN_ONLY = (
+    "Only an `admin` of the institution may do this; a `member` gets 403 (and "
+    "can still list the rules)."
+)
+
+_ALERT_RULE_NOT_YOURS = (
+    "A rule of another institution — even one on a sensor both institutions "
+    "lease — is a 404, as if it did not exist."
+)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List the caller's institutional alert rules",
+        description=(
+            "Every alert rule of the authenticated user's institution, ordered "
+            "by sensor name and then threshold. Unpaginated: an institution "
+            "holds a handful of rules per sensor.\n\n"
+            "A rule notifies the sensor's followers in the mobile app when the "
+            "sensor's AQI rises strictly above `threshold`, once per episode: "
+            "it stays quiet while the air remains high and re-arms once the "
+            "AQI falls about 12% below the threshold. Notifications are only "
+            "sent between 06:00 and 22:00 (Paraguay); a crossing during the "
+            "night is announced at the first scheduled run after 06:00 if the "
+            "air is still over the threshold.\n\n"
+            "- `is_active`: `true` running, `false` paused. Paused rules are "
+            "skipped by the sender.\n"
+            "- `recipient_devices`: how many devices would receive the "
+            "notification now — the sensor's app followers that can receive "
+            "pushes.\n"
+            "- `is_firing` / `last_notified_at`: whether the rule has notified "
+            "and the air has not yet come back down, and when it last "
+            "notified (`null` if never).\n\n"
+            "Only rules on sensors the institution currently holds a contract "
+            "for are listed. `station` narrows the list to one of them; a "
+            "`station` outside the caller's own contracts matches nothing."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="station",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Limit the list to one contracted sensor.",
+            )
+        ],
+    ),
+    retrieve=extend_schema(
+        summary="Retrieve one of the caller's alert rules",
+        description=_ALERT_RULE_NOT_YOURS,
+    ),
+    create=extend_schema(
+        summary="Create an alert rule for one of the caller's sensors",
+        description=(
+            "`station` must be a sensor the institution holds a contract for "
+            "(400 otherwise, the same answer as for an id that does not "
+            "exist). `threshold` is an AQI value from 1 to 499. `push_title` "
+            "(≤100 characters) and `push_body` (≤500) are what the followers' "
+            "phones show; `{station}` in the body is replaced with the "
+            "sensor's name. `is_active` defaults to `true`; send `false` to "
+            "create the rule paused. A second rule at the same threshold on "
+            "the same sensor is a 400 on `threshold` — several rules per "
+            "sensor at different thresholds are allowed, for escalating "
+            "advice.\n\n"
+            "If the air is already over the threshold when an active rule is "
+            "created, the followers are notified right away (within the "
+            "notification hours) rather than at the next hourly run; the "
+            "response then shows `is_firing: true`. A failed delivery never "
+            "fails the request: the rule is saved and the next run retries.\n\n"
+            + _ALERT_RULE_ADMIN_ONLY
+        ),
+    ),
+)
+@extend_schema(tags=["Institutional Dashboard"])
+class InstitutionAlertRuleViewSet(
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    GenericViewSet,
+):
+    """The institution's own alert rules: list, create, pause and resume.
+
+    Until this existed the rules were managed from the Django Admin only, by
+    staff. This is the self-service half for the institutional panel, and it
+    is deliberately narrower than the admin: the panel's Alertas page lists,
+    adds, pauses and resumes, so that is all this offers. Editing and deleting
+    stay with staff in the admin until the panel needs them.
+
+    Scoping follows the other institutional endpoints. ``get_queryset``
+    restricts to the caller's institution *and* to sensors it still holds a
+    contract for, so another institution's rule — including one on a sensor
+    both lease — is a 404 for every action, and ``IsOwnInstitution`` checks
+    the object again on the way out. The serializer resolves a posted
+    ``station`` only among the caller's own contracts.
+
+    ``IsInstitutionAdmin`` lets members list and retrieve while keeping
+    ``create``, ``pause`` and ``resume`` (all POSTs) for admins.
+
+    Registered top-level, like ``action-logs``: under ``institution/`` the
+    router's detail pattern would read ``alert-rules`` as an institution pk.
+    """
+
+    serializer_class = InstitutionAlertRuleSerializer
+    permission_classes = [
+        IsAuthenticated,
+        IsInstitutionUser,
+        IsInstitutionAdmin,
+        IsOwnInstitution,
+    ]
+    pagination_class = None
+    http_method_names = ["get", "post"]
+
+    def get_queryset(self):
+        institution = get_institution_for_user(self.request.user)
+        if institution is None:
+            return InstitutionAlertRule.objects.none()
+
+        # Both conditions on purpose. `institution` is ownership; the station
+        # set keeps a rule out of the panel once its sensor's contract is
+        # gone, so a former lessee is not shown the follower count of a
+        # sensor that may now be somebody else's.
+        queryset = (
+            InstitutionAlertRule.objects.filter(
+                institution=institution,
+                station_id__in=get_institution_station_ids(institution),
+            )
+            .select_related("institution", "station", "state")
+            .order_by("station__name", "threshold", "pk")
+        )
+
+        if self.action == "list":
+            requested_station = self.request.query_params.get("station")
+            if requested_station is not None:
+                station = resolve_institution_station(institution, requested_station)
+                queryset = (
+                    queryset.filter(station_id=station.id)
+                    if station is not None
+                    else queryset.none()
+                )
+        return queryset
+
+    def get_serializer_context(self):
+        """Hand the caller's institution to the serializer, as ``ActionLogViewSet`` does."""
+        context = super().get_serializer_context()
+        context["institution"] = get_institution_for_user(self.request.user)
+        return context
+
+    def list(self, request, *args, **kwargs):
+        """Counts every listed sensor's recipients in one query, not one per row."""
+        rules = list(self.filter_queryset(self.get_queryset()))
+        context = self.get_serializer_context()
+        context["recipient_devices"] = reachable_device_counts(
+            rule.station.station_code for rule in rules
+        )
+        serializer = self.get_serializer_class()(rules, many=True, context=context)
+        return Response(serializer.data)
+
+    def create(self, request, *args, **kwargs):
+        """Saves the rule, then checks it against the air right away.
+
+        The same reasoning as ``InstitutionAlertRuleAdmin.save_model``: the
+        scheduled sender runs hourly, so a rule created for air that is
+        already over its threshold would otherwise stay silent for up to an
+        hour about air that is bad right now. ``evaluate_rule`` is the one
+        place a rule is judged, so this obeys the same notification window and
+        state locking as the scheduled run and cannot double-notify with it.
+
+        Delivery failure never fails the request — the rule is configuration,
+        and an unreachable push service is not a reason to lose it. The state
+        is left idle in that case, so the next run retries.
+
+        The response is read back after the evaluation, so ``is_firing``
+        already says whether the followers were just notified.
+        """
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        rule = serializer.save()
+
+        if push_is_configured():
+            try:
+                evaluate_rule(rule)
+            except Exception:  # noqa: BLE001 - logged, never fatal
+                logger.exception(
+                    "Immediate evaluation of alert rule %s failed", rule.pk
+                )
+
+        rule = self.get_queryset().get(pk=rule.pk)
+        return Response(self.get_serializer(rule).data, status=status.HTTP_201_CREATED)
+
+    def _set_active(self, is_active: bool):
+        """Idempotent: pausing a paused rule (or resuming a running one) is a 200.
+
+        Resuming does not evaluate the rule on the spot, matching the admin,
+        where switching ``is_active`` back on waits for the next scheduled
+        run. The rule's firing state is kept across the pause, so an episode
+        followers were already told about is not announced a second time.
+        """
+        rule = self.get_object()
+        if rule.is_active != is_active:
+            rule.is_active = is_active
+            rule.save(update_fields=["is_active", "updated_at"])
+        return Response(self.get_serializer(rule).data)
+
+    @extend_schema(
+        summary="Pause one of the caller's alert rules",
+        description=(
+            "Stops the rule from notifying until it is resumed; nothing else "
+            "about it changes. Idempotent. No request body.\n\n"
+            + _ALERT_RULE_NOT_YOURS
+            + " "
+            + _ALERT_RULE_ADMIN_ONLY
+        ),
+        request=None,
+        responses=InstitutionAlertRuleSerializer,
+    )
+    @action(detail=True, methods=["post"])
+    def pause(self, request, *args, **kwargs):
+        return self._set_active(False)
+
+    @extend_schema(
+        summary="Resume a paused alert rule",
+        description=(
+            "The rule is evaluated again from the next hourly run. Idempotent. "
+            "No request body.\n\n"
+            + _ALERT_RULE_NOT_YOURS
+            + " "
+            + _ALERT_RULE_ADMIN_ONLY
+        ),
+        request=None,
+        responses=InstitutionAlertRuleSerializer,
+    )
+    @action(detail=True, methods=["post"])
+    def resume(self, request, *args, **kwargs):
+        return self._set_active(True)
 
 
 @extend_schema(
