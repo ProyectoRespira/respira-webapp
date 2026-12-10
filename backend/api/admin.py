@@ -1881,3 +1881,8 @@ class MadesPmLimitsAdmin(RoleBasedModelAdmin):
     def has_delete_permission(self, request, obj=None):
         """Never: a blank field is how a limit is marked unconfirmed."""
         return False
+
+
+# Station publication (respira_control) lives in its own module; importing it
+# registers its ModelAdmins when the admin autodiscovers this one.
+from . import admin_publication  # noqa: E402,F401

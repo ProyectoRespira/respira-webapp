@@ -1,10 +1,12 @@
 """Tests for the station_code backfill and the cutover gate (WEB 01).
 
-The registry lives in ``respira_control``, which respira-data provisions and
-the test database does not have. Each test that needs it creates a minimal
-copy inside the test's transaction (PostgreSQL DDL is transactional), so it
-disappears with the rollback and the tests without it see a database like
-CI's.
+The registry lives in ``respira_control``, which respira-data provisions.
+Since 0037 the test database has a dev copy of it, created empty by that
+migration; an empty registry reads as "initial load not run yet", which is
+what the tests without one rely on. Each test that needs entries writes them
+inside its own transaction, so they disappear with the rollback. On a
+database without the schema (before 0037), a minimal copy is created there
+instead, transactionally too.
 """
 
 from datetime import date
@@ -32,14 +34,16 @@ from .station_codes import Status
 
 def create_registry(pairs=()):
     with connection.cursor() as cursor:
-        cursor.execute("CREATE SCHEMA respira_control")
-        cursor.execute(
-            "CREATE TABLE respira_control.station_id_registry ("
-            " station_code varchar(255) PRIMARY KEY,"
-            " station_id bigint NOT NULL UNIQUE,"
-            " first_seen_at timestamptz NOT NULL DEFAULT now(),"
-            " retired_at timestamptz NULL)"
-        )
+        cursor.execute("SELECT to_regclass('respira_control.station_id_registry')")
+        if cursor.fetchone()[0] is None:
+            cursor.execute("CREATE SCHEMA IF NOT EXISTS respira_control")
+            cursor.execute(
+                "CREATE TABLE respira_control.station_id_registry ("
+                " station_code varchar(255) PRIMARY KEY,"
+                " station_id bigint NOT NULL UNIQUE,"
+                " first_seen_at timestamptz NOT NULL DEFAULT now(),"
+                " retired_at timestamptz NULL)"
+            )
     register(*pairs)
 
 
@@ -112,7 +116,9 @@ class ResolveTests(StationCodeTestCase):
 
         r = self.resolution(contract)
         self.assertEqual(r.status, Status.MISSING)
-        self.assertIn("respira_control does not exist", r.reason)
+        # The test database's registry is 0037's empty dev copy; without
+        # 0037 there is no schema at all. Either way, nothing resolves.
+        self.assertIn("registry unavailable", r.reason)
 
     def test_an_empty_registry_counts_as_unavailable(self):
         create_registry()
