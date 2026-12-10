@@ -65,6 +65,7 @@ from .permissions import (
     IsInstitutionUser,
     IsOwnInstitution,
 )
+from .public_visibility import public_stations_for
 from .push import catch_up_follower
 from .serializers import (
     ActionLogSerializer,
@@ -121,10 +122,17 @@ def _successful_inference_runs():
     return InferenceRuns.objects.filter(status=InferenceRuns.Status.SUCCESS)
 
 
-def _latest_region_forecasts(region_id):
+def _latest_region_forecasts(region_id, public):
+    """The region's latest forecast, averaged over its public stations only.
+
+    ``public`` is the request's :class:`~api.public_visibility.PublicStations`:
+    a private station's forecast must not leak into the region's average, nor
+    a public one's from before its ``publish_from``.
+    """
     candidate_runs = (
         _successful_inference_runs()
         .filter(
+            public.published_rows("inferenceresults__station", date_field="run_date"),
             inferenceresults__station__region_id=region_id,
             inferenceresults__station__is_station_on=True,
         )
@@ -134,6 +142,7 @@ def _latest_region_forecasts(region_id):
 
     for inference_run in candidate_runs:
         run_results = InferenceResults.objects.filter(
+            public.published_rows("station"),
             inference_run=inference_run,
             station__region_id=region_id,
             station__is_station_on=True,
@@ -151,10 +160,15 @@ def _latest_region_forecasts(region_id):
     return None, [], []
 
 
-def _latest_station_forecasts(station_id):
+def _latest_station_forecasts(station_id, published_from):
+    """The station's latest forecast from a run made on or after ``published_from``.
+
+    A forecast from before the station was published was computed from data
+    that was not public then, so it is not served now either.
+    """
     candidate_runs = (
         _successful_inference_runs()
-        .filter(inferenceresults__station_id=station_id)
+        .filter(inferenceresults__station_id=station_id, run_date__gte=published_from)
         .distinct()
         .order_by("-run_date", "-created_at")
     )
@@ -279,12 +293,14 @@ def _haversine_km(lat1, lon1, lat2, lon2):
     return 2 * r * asin(sqrt(a))
 
 
-def _nearest_active_station(lat, lon):
-    candidates = Stations.objects.filter(
-        is_station_on=True,
-        is_pattern_station=False,
-        latitude__isnull=False,
-        longitude__isnull=False,
+def _nearest_active_station(lat, lon, public):
+    candidates = public.stations(
+        Stations.objects.filter(
+            is_station_on=True,
+            is_pattern_station=False,
+            latitude__isnull=False,
+            longitude__isnull=False,
+        )
     )
     nearest = None
     nearest_distance = None
@@ -296,11 +312,12 @@ def _nearest_active_station(lat, lon):
     return nearest, nearest_distance
 
 
-def _latest_station_inference_result(station_id):
+def _latest_station_inference_result(station_id, published_from):
     candidate_results = (
         InferenceResults.objects.filter(
             station_id=station_id,
             inference_run__status=InferenceRuns.Status.SUCCESS,
+            inference_run__run_date__gte=published_from,
         )
         .select_related("inference_run")
         .order_by("-inference_run__run_date", "-inference_run__created_at")[:50]
@@ -363,7 +380,7 @@ class MapViewset(generics.GenericAPIView):
                 )
 
             _, result_forecast_6h, result_forecast_12h = _latest_region_forecasts(
-                entity_id
+                entity_id, public_stations_for(request)
             )
 
             if not result_forecast_6h or not result_forecast_12h:
@@ -375,13 +392,16 @@ class MapViewset(generics.GenericAPIView):
             latest_aqi = latest_region_reading.aqi_region_avg
 
         else:
-            try:
-                station = Stations.objects.get(id=entity_id)
-            except Stations.DoesNotExist:
+            public = public_stations_for(request)
+            # A private station answers exactly like a missing one, so the
+            # response does not reveal that it exists.
+            station = public.stations().filter(id=entity_id).first()
+            if station is None:
                 return Response(
                     {"error": "Station ID does not exist in the database."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
+            published_from = public.publish_from(station.id)
 
             if station.is_pattern_station:
                 return Response(
@@ -398,7 +418,9 @@ class MapViewset(generics.GenericAPIView):
                 )
 
             latest_station_reading = (
-                StationReadingsGold.objects.filter(station_id=entity_id)
+                StationReadingsGold.objects.filter(
+                    station_id=entity_id, date_utc__gte=published_from
+                )
                 .order_by("-date_utc")
                 .first()
             )
@@ -410,7 +432,7 @@ class MapViewset(generics.GenericAPIView):
                 )
 
             _, result_forecast_6h, result_forecast_12h = _latest_station_forecasts(
-                entity_id
+                entity_id, published_from
             )
             if not result_forecast_6h:
                 return Response(
@@ -436,7 +458,7 @@ class MapViewset(generics.GenericAPIView):
         )
 
 
-def _region_aqi_payload(region_id):
+def _region_aqi_payload(region_id, public):
     latest_region_reading = (
         RegionReadings.objects.filter(region_id=region_id).order_by("-date_utc").first()
     )
@@ -446,7 +468,7 @@ def _region_aqi_payload(region_id):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    _, forecast_6h, forecast_12h = _latest_region_forecasts(region_id)
+    _, forecast_6h, forecast_12h = _latest_region_forecasts(region_id, public)
     if not forecast_6h or not forecast_12h:
         return None, Response(
             {"error": "No forecast data available for this region."},
@@ -484,14 +506,15 @@ class NearestRegionView(generics.GenericAPIView):
             if err is not None:
                 return err
 
-        nearest_station, _ = _nearest_active_station(lat, lon)
+        public = public_stations_for(request)
+        nearest_station, _ = _nearest_active_station(lat, lon, public)
         if nearest_station is None or nearest_station.region_id is None:
             return Response(
                 {"error": "No region could be resolved for these coordinates."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        payload, err = _region_aqi_payload(nearest_station.region_id)
+        payload, err = _region_aqi_payload(nearest_station.region_id, public)
         if err is not None:
             return err
 
@@ -507,7 +530,9 @@ class NearestStationView(generics.GenericAPIView):
         if err is not None:
             return err
 
-        nearest_station, distance_km = _nearest_active_station(lat, lon)
+        nearest_station, distance_km = _nearest_active_station(
+            lat, lon, public_stations_for(request)
+        )
         if nearest_station is None:
             return Response(
                 {"error": "No active station available."},
@@ -530,9 +555,23 @@ class RegionViewset(ModelViewSet):
 
 
 class StationViewset(ModelViewSet):
+    """Public stations: list, detail, forecast and boxplot.
+
+    Every route goes through ``get_queryset``, which keeps only the stations
+    publication policy makes public right now (``api.public_visibility``), so
+    a private station is missing from the list and answers 404 on each detail
+    route, whoever asks.
+    """
+
     queryset = Stations.objects.all().order_by("id")
     serializer_class = StationSerializer
     http_method_names = ["get"]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            # Schema generation: no request to decide visibility for.
+            return super().get_queryset()
+        return public_stations_for(self.request).stations(super().get_queryset())
 
     def list(self, request, *args, **kwargs):
         queryset = self.get_queryset().filter(
@@ -544,7 +583,9 @@ class StationViewset(ModelViewSet):
     @action(detail=True, methods=["get"])
     def forecast(self, request, *args, **kwargs):
         station = self.get_object()
-        last_inference = _latest_station_inference_result(station.id)
+        last_inference = _latest_station_inference_result(
+            station.id, public_stations_for(request).publish_from(station.id)
+        )
 
         if last_inference is None:
             return Response(
@@ -582,6 +623,11 @@ class StationViewset(ModelViewSet):
                 {"error": "Invalid period. Use '7d', '30d' or '1y'."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Nothing from before the station was published, however long the
+        # period asked for.
+        start_date = max(
+            start_date, public_stations_for(request).publish_from(station.id)
+        )
 
         readings = (
             StationReadingsGold.objects.filter(
@@ -1754,7 +1800,11 @@ class DeviceFollowerView(APIView):
         follows = DeviceFollower.objects.filter(
             installation__installation_id=installation_id
         )
-        return Response(DeviceFollowerSerializer(follows, many=True).data)
+        return Response(
+            DeviceFollowerSerializer(
+                follows, many=True, context={"request": request}
+            ).data
+        )
 
     @extend_schema(
         summary="Follow a station",
@@ -1771,7 +1821,11 @@ class DeviceFollowerView(APIView):
     )
     def post(self, request, *args, **kwargs):
         installation_id = _resolve_installation_id(request)
-        serializer = DeviceFollowerWriteSerializer(data=request.data)
+        # The station must be public right now (see PublicStationField): a
+        # private one is refused like an id that does not exist.
+        serializer = DeviceFollowerWriteSerializer(
+            data=request.data, context={"request": request}
+        )
         serializer.is_valid(raise_exception=True)
 
         station = serializer.validated_data["station"]
@@ -1793,7 +1847,11 @@ class DeviceFollowerView(APIView):
                 station_code=station.station_code
             ).first()
             if existing is not None:
-                return Response(DeviceFollowerSerializer(existing).data)
+                return Response(
+                    DeviceFollowerSerializer(
+                        existing, context={"request": request}
+                    ).data
+                )
 
             if installation.follows.count() >= MAX_FOLLOWS_PER_INSTALLATION:
                 # A machine-readable `code`, not just prose: the app has to
@@ -1828,7 +1886,8 @@ class DeviceFollowerView(APIView):
         catch_up_follower(installation, station)
 
         return Response(
-            DeviceFollowerSerializer(follow).data, status=status.HTTP_201_CREATED
+            DeviceFollowerSerializer(follow, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
         )
 
     @extend_schema(

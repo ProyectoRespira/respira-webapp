@@ -61,7 +61,7 @@ from .exports import (
     _range_bounds,
     _stamp_rows,
 )
-from .models import Stations
+from .public_visibility import public_stations_for
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +314,10 @@ class PublicStationExportView(APIView):
     throttle_scope = "public_export"
 
     def get(self, request, station_id: int, *args, **kwargs):
-        station = Stations.objects.filter(pk=station_id).first()
+        # Publication first, before anything reaches the provider: a private
+        # sensor answers like a missing one, and its history is never fetched.
+        public = public_stations_for(request)
+        station = public.stations().filter(pk=station_id).first()
         if station is None:
             raise NotFound("No such sensor.")
 
@@ -378,6 +381,12 @@ class PublicStationExportView(APIView):
 
         # `end` is inclusive for the caller; the fetch bound is exclusive.
         lower, upper = _range_bounds(start, end + timedelta(days=1))
+        # Nothing from before the sensor was published, whatever range was
+        # asked for: that history was never made public.
+        published_from = public.publish_from(station.id)
+        if published_from is None:  # cannot happen for a public station
+            raise NotFound("No such sensor.")
+        lower = max(lower, published_from)
 
         try:
             result = fetch_past_measures(location_id, lower, upper)
