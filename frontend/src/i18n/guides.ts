@@ -255,7 +255,10 @@ const es = {
   adminRequired: "Requerido.",
   adminFieldLegalName: "Razón social de la institución.",
   adminFieldDisplayName: "Nombre corto para mostrar. Opcional.",
-  adminFieldType: "Tipo de institución. Opcional.",
+  adminFieldType:
+    "Tipo de institución (Colegio, Industria…). Define qué páginas ve el panel y con qué textos. Los tipos y sus páginas se editan en «Institution types». Opcional.",
+  adminFieldSections:
+    "Páginas del panel solo para esta institución. Apagado, sigue las de su tipo; encendido, muestra solo las marcadas.",
   adminFieldContact: "Datos del contacto. Opcionales.",
   adminFieldLocation: "Ubicación. Opcionales.",
   adminFieldNotes: "Notas internas. Opcional.",
@@ -611,7 +614,10 @@ const en: Translation = {
   adminRequired: "Required.",
   adminFieldLegalName: "The institution's registered name.",
   adminFieldDisplayName: "Short name for display. Optional.",
-  adminFieldType: "Institution type. Optional.",
+  adminFieldType:
+    "Institution type (Colegio, Industria…). Sets which pages the panel shows and its wording. Types and their pages are edited under «Institution types». Optional.",
+  adminFieldSections:
+    "Panel pages for this institution only. Off, it follows its type; on, it shows only the ticked ones.",
   adminFieldContact: "Contact details. Optional.",
   adminFieldLocation: "Location. Optional.",
   adminFieldNotes: "Internal notes. Optional.",
@@ -953,7 +959,10 @@ const pt: Translation = {
   adminRequired: "Obrigatório.",
   adminFieldLegalName: "Razão social da instituição.",
   adminFieldDisplayName: "Nome curto para exibir. Opcional.",
-  adminFieldType: "Tipo de instituição. Opcional.",
+  adminFieldType:
+    "Tipo de instituição (Colegio, Industria…). Define quais páginas o painel mostra e com quais textos. Os tipos e suas páginas são editados em «Institution types». Opcional.",
+  adminFieldSections:
+    "Páginas do painel só para esta instituição. Desligado, segue as do seu tipo; ligado, mostra só as marcadas.",
   adminFieldContact: "Dados do contato. Opcionais.",
   adminFieldLocation: "Localização. Opcionais.",
   adminFieldNotes: "Notas internas. Opcional.",

@@ -6,6 +6,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
@@ -153,23 +154,80 @@ class StationDetails(models.Model):
         return f"Details for {self.station.name}"
 
 
-class InstitutionType(models.TextChoices):
-    """The values the institutional panel tailors its copy to.
+class PanelSection(models.TextChoices):
+    """The pages of the institutional panel that staff can switch on or off.
 
-    The panel reads ``Institution.institution_type`` and switches its
-    recommendations and examples between these two ("trabajo al aire libre" for
-    an industry, "recreo" for a school); anything else gets the generic copy.
-
-    Documented here rather than enforced as ``choices`` on the field: the column
-    has been free text since it was created, so existing rows may hold other
-    spellings ("Educativa", "school"). With ``choices`` the admin would render
-    such a row with no option selected and the next save — of any field — would
-    silently blank it. Normalise the existing rows first, then the field can
-    take ``choices=InstitutionType.choices``.
+    The catalog lives in code rather than in a table: every page needs its own
+    screen in the frontend (``PANEL_PAGES`` in ``panel-pages.ts``), so a
+    section created only in the admin would have nothing to draw. Adding a page
+    means adding it here and there in the same change. The panel shows the
+    sections in this order.
     """
 
-    INDUSTRIA = "industria", "Industria"
-    COLEGIO = "colegio", "Colegio"
+    RESUMEN = "resumen", "Resumen"
+    ANALISIS = "analisis", "Análisis"
+    BITACORA = "bitacora", "Bitácora"
+    ALERTAS = "alertas", "Alertas"
+    DESCARGAS = "descargas", "Descargas"
+
+
+def ordered_panel_sections(keys) -> list[str]:
+    """``keys`` in catalog order, dropping any the catalog no longer has.
+
+    Never empty: with nothing left the panel would have no page to open, so it
+    falls back to the summary.
+    """
+    wanted = set(keys or ())
+    ordered = [key for key in PanelSection.values if key in wanted]
+    return ordered or [PanelSection.RESUMEN.value]
+
+
+class InstitutionType(models.Model):
+    """A kind of client organization ("colegio", "industria", …).
+
+    Edited from the admin, so a new kind needs no deploy. It does two things:
+
+    * ``sections`` is the default set of panel pages for every institution of
+      this type; an institution can replace it with its own
+      (:attr:`Institution.sections`).
+    * ``code`` picks the panel's wording. ``colegio`` and ``industria`` have
+      their own texts ("recreo" vs "trabajo al aire libre"); any other code
+      gets industria's.
+    """
+
+    code = models.SlugField(
+        max_length=50,
+        unique=True,
+        help_text=(
+            'Lowercase identifier. "colegio" and "industria" get their own '
+            "texts in the panel; any other code gets the industria texts."
+        ),
+    )
+    name = models.CharField(max_length=100)
+    sections = models.JSONField(
+        default=list,
+        help_text="Panel pages shown by default to institutions of this type.",
+    )
+
+    class Meta:
+        db_table = "institution_type"
+        ordering = ("name",)
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        super().clean()
+        validate_panel_sections(self.sections, field="sections")
+
+
+def validate_panel_sections(value, *, field):
+    """Reject a section list that is not a non-empty list of catalog keys."""
+    if not isinstance(value, list) or not value:
+        raise ValidationError({field: "Choose at least one section."})
+    unknown = sorted(set(value) - set(PanelSection.values))
+    if unknown:
+        raise ValidationError({field: f"Unknown sections: {', '.join(unknown)}."})
 
 
 class Institution(models.Model):
@@ -181,13 +239,21 @@ class Institution(models.Model):
 
     legal_name = models.CharField(max_length=255)
     display_name = models.CharField(max_length=255, blank=True)
-    institution_type = models.CharField(
-        max_length=100,
+    institution_type = models.ForeignKey(
+        InstitutionType,
+        on_delete=models.PROTECT,
+        null=True,
         blank=True,
-        help_text=(
-            'The panel adapts its texts to "industria" or "colegio" (lowercase, '
-            "exactly as written); any other value gets the generic texts."
-        ),
+        related_name="institutions",
+        help_text="Sets the panel's default sections and its wording.",
+    )
+    # ``None`` follows the type; a list replaces the type's sections for this
+    # institution alone. A replacement, not a diff: a section later added to
+    # the type does not reach an institution that customised its own.
+    sections = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Panel pages for this institution only, instead of its type's.",
     )
     contact_name = models.CharField(max_length=255, blank=True)
     contact_email = models.EmailField(blank=True)
@@ -201,6 +267,24 @@ class Institution(models.Model):
 
     def __str__(self):
         return self.display_name or self.legal_name
+
+    def clean(self):
+        super().clean()
+        if self.sections is not None:
+            validate_panel_sections(self.sections, field="sections")
+
+    def panel_sections(self) -> list[str]:
+        """The panel pages this institution sees, in display order.
+
+        Its own list when it has one, otherwise its type's. With no type at
+        all every page shows, which is what the panel did before sections
+        could be configured.
+        """
+        if self.sections is not None:
+            return ordered_panel_sections(self.sections)
+        if self.institution_type_id is not None:
+            return ordered_panel_sections(self.institution_type.sections)
+        return list(PanelSection.values)
 
 
 class InstitutionContract(models.Model):
