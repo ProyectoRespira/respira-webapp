@@ -96,6 +96,9 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # For ArrayField (respira_control.station_catalog.source_codes, see
+    # api/control.py), which Django requires the app for.
+    "django.contrib.postgres",
     "corsheaders",
     "rest_framework",
     "drf_spectacular",
@@ -268,8 +271,13 @@ if all(postgres_config.values()):
     # search_path). `public` stays last for extensions and any table this
     # project does not itself define.
     #
-    # This order can never create ambiguity: django_admin and respira_gold
-    # do not share a single table name (verified — see the regression test
+    # respira_control (station identity and publication policy, DDL owned by
+    # respira-data; see api/control.py) follows respira_gold. The private
+    # serving schema, respira_private, must never be added here: it is read
+    # only through its own credential.
+    #
+    # This order can never create ambiguity: django_admin, respira_gold and
+    # respira_control do not share a single table name (verified — see the regression test
     # in api/tests_schema_ownership.py), so which one search_path checks
     # first cannot change which table a query resolves to. That test is
     # exactly what would fail if a future table name collided.
@@ -279,15 +287,18 @@ if all(postgres_config.values()):
     # what let an unqualified table name resolve to the wrong schema. It is
     # kept only so extra, unrelated schemas (custom Postgres extensions,
     # say) can still be appended after the fixed prefix.
-    _fixed_schemas = {"django_admin", "respira_gold", "public"}
+    _fixed_schemas = {"django_admin", "respira_gold", "respira_control", "public"}
     extra_schemas = [
         schema.strip()
         for schema in os.getenv("BACKEND_POSTGRES_SCHEMA", "").split(",")
         if schema.strip() and schema.strip().lower() not in _fixed_schemas
     ]
-    quoted_schemas = ['"django_admin"', '"respira_gold"', '"public"'] + [
-        _quote_postgres_identifier(schema) for schema in extra_schemas
-    ]
+    quoted_schemas = [
+        '"django_admin"',
+        '"respira_gold"',
+        '"respira_control"',
+        '"public"',
+    ] + [_quote_postgres_identifier(schema) for schema in extra_schemas]
     default_db = DATABASES["default"]
     db_options_map = default_db.setdefault("OPTIONS", {})
     db_options_map["options"] = f"-c search_path={','.join(quoted_schemas)}"
