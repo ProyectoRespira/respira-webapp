@@ -4,7 +4,8 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.http import urlsafe_base64_decode
-from rest_framework import serializers
+from rest_framework import serializers, status
+from rest_framework.exceptions import APIException
 from rest_framework.validators import UniqueValidator
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
@@ -487,6 +488,22 @@ class InstitutionSerializer(serializers.ModelSerializer):
         ).data
 
 
+class LoginLockedOut(APIException):
+    """429 for a login django-axes refused, so clients can say "wait".
+
+    Axes flags the lockout on the request and leaves the answer to
+    ``AxesMiddleware``, but the flag lands on DRF's ``Request`` wrapper, which
+    the middleware never sees: a locked-out API login used to come back as the
+    same 400 as a wrong password, while the panel's login form already waits
+    for a 429 to show its "too many attempts" message. Not an account oracle:
+    axes counts failures per email and IP whether or not the email exists.
+    """
+
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    default_detail = "Too many failed login attempts. Try again later."
+    default_code = "locked_out"
+
+
 class InstitutionLoginSerializer(serializers.Serializer):
     """Validates institutional-dashboard login credentials.
 
@@ -508,6 +525,8 @@ class InstitutionLoginSerializer(serializers.Serializer):
         user = authenticate(
             request, username=attrs["email"], password=attrs["password"]
         )
+        if user is None and getattr(request, "axes_locked_out", False):
+            raise LoginLockedOut()
         if user is None or not user.is_active:
             raise serializers.ValidationError("Invalid email or password.")
         attrs["user"] = user
