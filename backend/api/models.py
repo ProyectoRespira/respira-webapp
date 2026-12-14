@@ -282,7 +282,7 @@ class Institution(models.Model):
         """
         if self.sections is not None:
             return ordered_panel_sections(self.sections)
-        if self.institution_type_id is not None:
+        if self.institution_type_id is not None and self.institution_type is not None:
             return ordered_panel_sections(self.institution_type.sections)
         return list(PanelSection.values)
 
