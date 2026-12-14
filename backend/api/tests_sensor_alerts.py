@@ -17,6 +17,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
+from .control_fixtures import publish_for_tests
 from .models import (
     DeviceFollower,
     DeviceInstallation,
@@ -121,6 +122,8 @@ class SendSensorAlertsTests(UnrestrictedWindowMixin, TestCase):
             station_code="RSP-002",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station, self.other_station)
 
     def _reading(self, station, aqi):
         return StationReadingsGold.seed_for_tests(
@@ -624,6 +627,8 @@ class CatchUpFollowerTests(UnrestrictedWindowMixin, TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
 
     def _reading(self, aqi):
         return StationReadingsGold.seed_for_tests(

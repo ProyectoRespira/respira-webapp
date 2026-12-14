@@ -20,6 +20,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from .control_fixtures import publish_for_tests
 from .forms import InstitutionAlertRuleForm
 from .models import (
     DeviceFollower,
@@ -101,6 +102,8 @@ class SendInstitutionAlertsTests(UnrestrictedWindowMixin, TestCase):
             station_code="RSP-002",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station, self.other_station)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
 
     def _rule(self, station=None, threshold=40, **kwargs):
@@ -356,6 +359,8 @@ class EscalatingAlertTests(UnrestrictedWindowMixin, TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
 
     def _rule(self, threshold=40, **kwargs):
@@ -484,6 +489,8 @@ class AlertRuleFormTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
         InstitutionContract.objects.create(
             institution=self.institution,
@@ -614,6 +621,8 @@ class EvaluateOnSaveTests(UnrestrictedWindowMixin, TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
         InstitutionContract.objects.create(
             institution=self.institution,
@@ -777,6 +786,8 @@ class AlertDeletionTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
         self.rule = InstitutionAlertRule.objects.create(
             institution=self.institution,

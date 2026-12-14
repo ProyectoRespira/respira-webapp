@@ -25,10 +25,10 @@ rolls back, so the preview an operator confirms is the view's own answer and
 cannot drift from what the pipeline will decide.
 
 After a change, :data:`station_visibility_changed` is sent inside the same
-transaction with the stations whose effective decision changed. Nothing
-listens yet; it is where WEB 07 (removing public followers from a station
-that becomes private) hooks in, for individual, bulk and source changes alike,
-and a receiver that raises rolls the whole change back.
+transaction with the stations whose effective decision changed.
+:mod:`api.public_followers` (WEB 07) listens to remove the public followers
+of a station that leaves public view, for individual, bulk and source changes
+alike, and a receiver that raises rolls the whole change back.
 """
 
 from __future__ import annotations
