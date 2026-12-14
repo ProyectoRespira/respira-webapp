@@ -69,7 +69,14 @@ export type Institution = {
   id: number;
   legal_name: string;
   display_name: string;
+  /** The type's code ("colegio", "industria", …); "" without a type. */
   institution_type: string;
+  /**
+   * The panel pages to show, in order, as set in the admin for the type or
+   * the institution. Optional because a backend that predates it sends
+   * nothing; read it through `institutionPages`, which then shows them all.
+   */
+  sections?: string[];
   contact_name: string;
   contact_email: string;
   contact_phone: string;
@@ -145,9 +152,11 @@ export const institutionUserLabel = (
 };
 
 /**
- * Which set of texts the panel speaks in. Set from the admin as free text, so
- * it is normalised here: the school words read as `colegio`, and anything else
- * — including empty — as `industria`, the panel's main audience.
+ * Which set of texts the panel speaks in, from the type's code: `colegio`
+ * reads as a school, and anything else — other types, or none — as
+ * `industria`, the panel's main audience. The other school spellings are
+ * what the field held while it was free text, kept for a backend that still
+ * sends that.
  */
 export type InstitutionKind = "industria" | "colegio";
 

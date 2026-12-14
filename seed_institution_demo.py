@@ -35,6 +35,7 @@ from api.models import (
     Institution,
     InstitutionAlertConfig,
     InstitutionContract,
+    InstitutionType,
     InstitutionUser,
     SensitiveGroup,
     StationReadingsGold,
@@ -92,7 +93,8 @@ institution, _ = Institution.objects.update_or_create(
     legal_name=LEGAL_NAME,
     defaults={
         "display_name": DISPLAY_NAME,
-        "institution_type": "Educativa",
+        # Created by migration 0034.
+        "institution_type": InstitutionType.objects.get(code="colegio"),
         "contact_email": EMAIL,
         "city": "Asunción",
     },

@@ -62,6 +62,7 @@ export function SummaryPage({
   limits,
   kind,
   alerts,
+  pages,
   onNavigate,
   lang,
 }: {
@@ -72,6 +73,11 @@ export function SummaryPage({
   kind: InstitutionKind;
   /** Newest first. */
   alerts: AlertsFeed;
+  /**
+   * The pages this institution has. A card that leads to a page it does not
+   * have drops that link, and the "latest" entries drop with their page.
+   */
+  pages: readonly PanelPage[];
   onNavigate: (page: PanelPage) => void;
   lang: Lang;
 }) {
@@ -121,17 +127,20 @@ export function SummaryPage({
           <WeekCard
             readings={week.status === "ready" ? week.readings : null}
             limits={limits}
-            onNavigate={onNavigate}
+            onNavigate={pages.includes("analisis") ? onNavigate : undefined}
             copy={copy}
             lang={lang}
           />
         )}
-        <LatestCard
-          stationId={stationId}
-          alerts={alerts}
-          onNavigate={onNavigate}
-          copy={copy}
-        />
+        {(pages.includes("alertas") || pages.includes("bitacora")) && (
+          <LatestCard
+            stationId={stationId}
+            alerts={pages.includes("alertas") ? alerts : "unavailable"}
+            showActions={pages.includes("bitacora")}
+            onNavigate={onNavigate}
+            copy={copy}
+          />
+        )}
       </div>
     </div>
   );
@@ -342,7 +351,8 @@ function WeekCard({
   /** Null while loading. */
   readings: SensorReading[] | null;
   limits: ParticleLimits | undefined;
-  onNavigate: (page: PanelPage) => void;
+  /** Absent when the institution has no analysis page: the link drops. */
+  onNavigate?: (page: PanelPage) => void;
   copy: Copy;
   lang: Lang;
 }) {
@@ -479,13 +489,15 @@ function WeekCard({
           />
           {copy.weekLegendPm10}
         </span>
-        <button
-          type="button"
-          onClick={() => onNavigate("analisis")}
-          className="ml-auto min-h-[36px] rounded px-1 text-[13px] font-extrabold text-[#245C2A] hover:text-[#163A1A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#245C2A]"
-        >
-          {copy.weekSeeAnalysis} <span aria-hidden="true">→</span>
-        </button>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate("analisis")}
+            className="ml-auto min-h-[36px] rounded px-1 text-[13px] font-extrabold text-[#245C2A] hover:text-[#163A1A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#245C2A]"
+          >
+            {copy.weekSeeAnalysis} <span aria-hidden="true">→</span>
+          </button>
+        )}
       </div>
     </PanelCard>
   );
@@ -499,11 +511,15 @@ export type AlertsFeed = InstitutionAlert[] | "loading" | "unavailable";
 function LatestCard({
   stationId,
   alerts,
+  showActions,
   onNavigate,
   copy,
 }: {
   stationId: number;
+  /** `"unavailable"` also when the institution has no alerts page. */
   alerts: AlertsFeed;
+  /** False when the institution has no log page: the entry is not asked for. */
+  showActions: boolean;
   onNavigate: (page: PanelPage) => void;
   copy: Copy;
 }) {
@@ -513,6 +529,7 @@ function LatestCard({
   const [actionsReachable, setActionsReachable] = useState(true);
 
   useEffect(() => {
+    if (!showActions) return;
     let active = true;
     setAction(undefined);
     // The card is reused across sensors: a failure on the previous one must
@@ -528,10 +545,11 @@ function LatestCard({
     return () => {
       active = false;
     };
-  }, [stationId]);
+  }, [stationId, showActions]);
 
+  const actionsShown = showActions && actionsReachable;
   // Neither feed reachable: no card, rather than a heading over nothing.
-  if (alerts === "unavailable" && !actionsReachable) return null;
+  if (alerts === "unavailable" && !actionsShown) return null;
 
   const alert = Array.isArray(alerts) ? alerts[0] : undefined;
   const alertBand = alert ? aqiBand(alert.aqi_value) : null;
@@ -562,7 +580,7 @@ function LatestCard({
         />
       )}
 
-      {actionsReachable &&
+      {actionsShown &&
         (action === undefined ? (
           <Skeleton className="h-[76px] w-full" />
         ) : (

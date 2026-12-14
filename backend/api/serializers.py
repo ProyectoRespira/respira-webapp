@@ -21,6 +21,7 @@ from .models import (
     InstitutionContract,
     InstitutionRole,
     MadesPmLimits,
+    PanelSection,
     Regions,
     SensitiveGroup,
     Stations,
@@ -398,6 +399,18 @@ class InstitutionSerializer(serializers.ModelSerializer):
     other institutions' data.
     """
 
+    institution_type = serializers.SerializerMethodField(
+        help_text=(
+            "The type's code: `colegio` and `industria` get their own wording "
+            "in the panel. An empty string when the institution has no type."
+        )
+    )
+    sections = serializers.SerializerMethodField(
+        help_text=(
+            "The panel pages to show, in display order: the institution's own "
+            "list when it has one, otherwise its type's. Never empty."
+        )
+    )
     contract = serializers.SerializerMethodField()
     contracts = serializers.SerializerMethodField()
     role = serializers.SerializerMethodField()
@@ -411,6 +424,7 @@ class InstitutionSerializer(serializers.ModelSerializer):
             "legal_name",
             "display_name",
             "institution_type",
+            "sections",
             "contact_name",
             "contact_email",
             "contact_phone",
@@ -427,6 +441,19 @@ class InstitutionSerializer(serializers.ModelSerializer):
     @extend_schema_field(
         serializers.ChoiceField(choices=InstitutionRole.choices, allow_null=True)
     )
+    def get_institution_type(self, obj) -> str:
+        """The code, kept a flat string as it was when the type was free text."""
+        kind = obj.institution_type
+        return kind.code if kind is not None else ""
+
+    @extend_schema_field(
+        serializers.ListField(
+            child=serializers.ChoiceField(choices=PanelSection.choices)
+        )
+    )
+    def get_sections(self, obj):
+        return obj.panel_sections()
+
     def get_role(self, obj):
         """The *caller's* role in this institution, not a property of it.
 

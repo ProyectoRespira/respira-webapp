@@ -1,7 +1,101 @@
 from django import forms
 from django.core.validators import FileExtensionValidator
 
-from .models import Institution, InstitutionAlertRule, PushBroadcast, Stations
+from .models import (
+    Institution,
+    InstitutionAlertRule,
+    InstitutionType,
+    PanelSection,
+    PushBroadcast,
+    Stations,
+    ordered_panel_sections,
+)
+
+
+def panel_sections_field(**kwargs):
+    """Checkboxes over the panel's pages, in the order the panel shows them."""
+    return forms.MultipleChoiceField(
+        choices=PanelSection.choices,
+        widget=forms.CheckboxSelectMultiple,
+        **kwargs,
+    )
+
+
+class InstitutionTypeForm(forms.ModelForm):
+    """Edits a type's default sections as checkboxes instead of raw JSON."""
+
+    sections = panel_sections_field(
+        help_text="Panel pages institutions of this type see, unless one has its own.",
+    )
+
+    class Meta:
+        model = InstitutionType
+        fields = ("name", "code", "sections")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk is None:
+            # A new type starts with every page, as every panel had before
+            # sections could be chosen; unticking is the deliberate step.
+            self.initial.setdefault("sections", list(PanelSection.values))
+
+    def clean_sections(self):
+        return ordered_panel_sections(self.cleaned_data["sections"])
+
+
+class InstitutionForm(forms.ModelForm):
+    """The institution's own panel sections, or none to follow its type.
+
+    ``Institution.sections`` is ``None`` while the institution follows its
+    type, so the form adds a switch for that rather than reading the intent off
+    the checkboxes: comparing them with the type's list would mistake a change
+    of type, with the boxes left as they were, for a deliberate custom list.
+
+    The boxes always show what the panel shows today, the type's sections
+    included, so the starting point of a custom list is the current one. With
+    the switch off they are ignored; ticking them without the switch is
+    reported rather than dropped on save, since that change would otherwise
+    vanish without a word.
+    """
+
+    customize_sections = forms.BooleanField(
+        required=False,
+        label="Custom sections",
+        help_text=(
+            "Off: the institution sees the sections of its type. "
+            "On: it sees only the ones ticked below."
+        ),
+    )
+    sections = panel_sections_field(required=False, label="Sections")
+
+    class Meta:
+        model = Institution
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial["customize_sections"] = self.instance.sections is not None
+        self.initial["sections"] = self.instance.panel_sections()
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("customize_sections"):
+            if not cleaned.get("sections"):
+                self.add_error(
+                    "sections",
+                    "Choose at least one section, or turn off custom sections.",
+                )
+            else:
+                cleaned["sections"] = ordered_panel_sections(cleaned["sections"])
+        else:
+            if "sections" in self.changed_data:
+                self.add_error(
+                    "customize_sections",
+                    "The sections were changed: turn this on to keep them for "
+                    "this institution, or undo the change to follow its type.",
+                )
+            cleaned["sections"] = None
+        return cleaned
 
 
 class InstitutionAlertRuleForm(forms.ModelForm):

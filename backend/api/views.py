@@ -1117,7 +1117,7 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
     @extend_schema(
         summary="Retrieve the caller's own institution",
         description=(
-            "The institution the authenticated user belongs to, plus three "
+            "The institution the authenticated user belongs to, plus four "
             "fields the panel needs before drawing anything:\n\n"
             "- `role`: the caller's role in it, `admin` or `member`. Members "
             "read the panel but cannot write to it (e.g. record actions).\n"
@@ -1126,9 +1126,11 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
             "- `limits`: MADES (Resolución 259/2015) PM2.5 / PM10 reference "
             "limits in µg/m³, 24-hour (`h24`) and `annual`, edited by staff "
             "in the admin. `null` means the limit is not confirmed yet; "
-            "clients show it as such rather than substituting a number.\n\n"
-            "`institution_type` is free text; the panel tailors its copy to "
-            "`industria` and `colegio`."
+            "clients show it as such rather than substituting a number.\n"
+            "- `sections`: the panel pages to show, in order, set by staff "
+            "per institution type and adjustable per institution.\n\n"
+            "`institution_type` is the type's code (an empty string without "
+            "one); the panel tailors its copy to `industria` and `colegio`."
         ),
     )
     @action(detail=False, methods=["get"])

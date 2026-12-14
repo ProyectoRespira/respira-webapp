@@ -20,6 +20,7 @@ from .models import (
     Institution,
     InstitutionContract,
     InstitutionRole,
+    InstitutionType,
     InstitutionUser,
     Regions,
     Stations,
@@ -110,7 +111,9 @@ class InstitutionRoleInMeTests(InstitutionRoleTestCase):
         self.assertEqual(response.json()["role"], "member")
 
     def test_me_keeps_institution_type_flat(self):
-        self.institution.institution_type = "industria"
+        self.institution.institution_type = InstitutionType.objects.get(
+            code="industria"
+        )
         self.institution.save()
 
         self.client.force_authenticate(self.member_user)
