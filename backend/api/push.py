@@ -12,6 +12,13 @@ registers it against its installation. PushWave keeps handling the regional
 campaigns it already handles; this path exists because "notify exactly the
 followers of station X when it crosses a threshold" has to be driven by our own
 data.
+
+Every sender here reaches *public* followers, so every one of them asks
+``effective_station_policy`` whether the station is public right now before
+sending (WEB 07). A station made private from the Admin has already lost its
+followers by then (see :mod:`api.public_followers`); the check is what still
+holds when the policy changed some other way, or changed mid-run. It fails
+closed: when the policy cannot be read, nothing goes to public followers.
 """
 
 from __future__ import annotations
@@ -37,6 +44,11 @@ from .models import (
     SensorAlertState,
     StationReadingsGold,
     Stations,
+)
+from .public_visibility import (
+    PublicationControlUnavailable,
+    PublicStations,
+    public_stations,
 )
 
 logger = logging.getLogger(__name__)
@@ -273,6 +285,37 @@ def _latest_level(station: Stations) -> tuple[str, float] | None:
     return level, reading.aqi_pm2_5
 
 
+def _public_now() -> PublicStations | None:
+    """The stations the public may see right now, or ``None`` if that is unknown.
+
+    The same reading of ``effective_station_policy`` the public API makes,
+    without the 503: a sender has no request to answer, so "cannot tell" is
+    returned for the caller to treat as "not public". ``public_stations``
+    has already logged the failure, without station codes.
+    """
+    try:
+        return public_stations()
+    except PublicationControlUnavailable:
+        return None
+
+
+def _is_public_now(station: Stations) -> bool:
+    """Whether ``station`` may be notified about to its public followers now.
+
+    Read afresh on every call, so a single send judges the policy as it is
+    at that moment rather than as it was when a run started. False when the
+    policy cannot be read: fail closed.
+    """
+    public = _public_now()
+    return public is not None and station in public
+
+
+# Reported by the batch senders when they withheld a whole run. Without it a
+# run that sent nothing because the policy was unreadable would look like a
+# quiet run, and the command would exit 0.
+POLICY_UNAVAILABLE = "publication policy unavailable; nothing sent to public followers"
+
+
 def _tokens_following(station_code: str) -> list[str]:
     """Push tokens of every installation following ``station_code``.
 
@@ -458,6 +501,11 @@ def catch_up_follower(installation: DeviceInstallation, station: Stations) -> bo
         return False
     if not station.is_station_on:
         return False
+    # The follow endpoint has just checked this, but within a request that may
+    # already be a moment old; a station made private in between is not news
+    # for a public follower.
+    if not _is_public_now(station):
+        return False
 
     latest = _latest_level(station)
     if latest is None:
@@ -511,12 +559,29 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
     things downstream: a platform-wide send takes every follower whatever they
     follow, and enumerating stations to reach them would silently drop the
     followers of a station the pipeline has since removed.
+
+    A station-scoped or institution-scoped send is about stations, so only
+    the ones public right now are addressed: a private station's followers
+    are public followers it should no longer have, and an announcement about
+    it would tell them it is still there. An unreadable policy addresses
+    nobody. A platform-wide send is not about any station and carries no
+    station data, so it is left as it was.
     """
     if broadcast.scope == PushBroadcast.SCOPE_ALL:
         return None
+    if broadcast.scope == PushBroadcast.SCOPE_STATION and broadcast.station is None:
+        return []
+    if broadcast.scope != PushBroadcast.SCOPE_STATION and broadcast.institution is None:
+        return []
+
+    public = _public_now()
+    if public is None:
+        logger.error(
+            "Broadcast %s withheld: the publication policy could not be read",
+            broadcast.pk,
+        )
+        return []
     if broadcast.scope == PushBroadcast.SCOPE_STATION:
-        if broadcast.station is None:
-            return []
         if not _station_belongs_to_institution(broadcast):
             # The last gate before delivery. `PushBroadcastForm` already
             # refuses this combination, so reaching here means the row was
@@ -531,11 +596,20 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
                 broadcast.institution_id,
             )
             return []
+        if broadcast.station not in public:
+            # Logged by id: a code can name a private station, and logs travel
+            # further than this database.
+            logger.warning(
+                "Broadcast %s names station %s, which is not public; nothing sent",
+                broadcast.pk,
+                broadcast.station_id,
+            )
+            return []
         return [broadcast.station.station_code]
-    if broadcast.institution is None:
-        return []
-    stations = Stations.objects.filter(
-        institution_contracts__institution=broadcast.institution
+    stations = public.stations(
+        Stations.objects.filter(
+            institution_contracts__institution=broadcast.institution
+        )
     ).values_list("station_code", flat=True)
     return [code for code in stations if code]
 
@@ -728,7 +802,8 @@ def evaluate_rule(rule: InstitutionAlertRule) -> Delivery | None:
 
     Returns the delivery when a notification was attempted, and ``None`` when
     there was nothing to do: an inactive rule, a station the pipeline dropped
-    or turned off, no reading to judge, an unchanged state, or a rearm (which
+    or turned off, a station that is not public (or whose policy cannot be
+    read), no reading to judge, an unchanged state, or a rearm (which
     is deliberately silent — see :func:`send_institution_alerts`).
 
     Raises ``requests.RequestException`` if the push service is unreachable;
@@ -739,6 +814,13 @@ def evaluate_rule(rule: InstitutionAlertRule) -> Delivery | None:
 
     station = rule.station
     if station is None or not station.station_code or not station.is_station_on:
+        return None
+    # A rule's only recipients are the station's public followers, so a rule
+    # on a station that is not public right now has nobody it may notify. It
+    # is skipped like a station that is off, its state untouched, and resumes
+    # if the station is published again. Read here, per rule, rather than
+    # once per run, so the admin's immediate evaluation checks it too.
+    if not _is_public_now(station):
         return None
 
     latest = _latest_level(station)
@@ -862,9 +944,18 @@ def send_institution_alerts(dry_run: bool = False) -> SendResult:
     :func:`evaluate_rule` so the immediate evaluation on save obeys it too.
     Rearming is not: it sends nothing, and deferring it would leave a rule
     marked as firing over air that has already recovered.
+
+    Rules on a station that is not public are skipped: their only recipients
+    are public followers (see :func:`evaluate_rule`). An unreadable policy
+    withholds the whole run and reports it as an error.
     """
     result = SendResult()
     window = PushNotificationWindow.current()
+
+    public = _public_now()
+    if public is None:
+        result.errors.append(POLICY_UNAVAILABLE)
+        return result
 
     rules = (
         InstitutionAlertRule.objects.filter(is_active=True)
@@ -877,6 +968,8 @@ def send_institution_alerts(dry_run: bool = False) -> SendResult:
         if station is None or not station.station_code:
             continue
         if not station.is_station_on:
+            continue
+        if station not in public:
             continue
 
         latest = _latest_level(station)
@@ -967,9 +1060,21 @@ def send_sensor_alerts(dry_run: bool = False) -> SendResult:
     window opens is what decides — an episode still burning at 06:00 warns, and
     one that recovered at 04:00 says nothing, because by then there is no
     warning outstanding to follow up on.
+
+    Only public stations are notified about. A station made private from the
+    Admin has no followers left to find here; one hidden some other way (the
+    policy written outside Django, or changed while this run was going) is
+    skipped with its state untouched, and the policy is read again right
+    before each send. An unreadable policy withholds the whole run and
+    reports it as an error.
     """
     result = SendResult()
     window = PushNotificationWindow.current()
+
+    public = _public_now()
+    if public is None:
+        result.errors.append(POLICY_UNAVAILABLE)
+        return result
 
     followed_codes = (
         DeviceFollower.objects.values_list("station_code", flat=True)
@@ -984,6 +1089,8 @@ def send_sensor_alerts(dry_run: bool = False) -> SendResult:
             # the user, but there is nothing to read.
             continue
         if not station.is_station_on:
+            continue
+        if station not in public:
             continue
 
         latest = _latest_level(station)
@@ -1043,6 +1150,11 @@ def send_sensor_alerts(dry_run: bool = False) -> SendResult:
                         trend,
                         window,
                     )
+                    continue
+
+                if not _is_public_now(station):
+                    # Hidden since the run read the policy. Nothing was sent,
+                    # so nothing is remembered as announced.
                     continue
 
                 delivery = notify_followers(station, level, aqi, trend)
