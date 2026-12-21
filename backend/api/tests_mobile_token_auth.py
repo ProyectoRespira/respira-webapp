@@ -283,12 +283,13 @@ class MobileTokenLockoutTests(MobileTokenTestCase):
 class MobileTokenAccessTests(MobileTokenTestCase, PrivateDataTestCase):
     """Where a token is accepted, and how a bad one is answered.
 
-    With the private connection too: the readings and environment endpoints
-    read respira_private (#352, #353).
+    With the private connection too: the readings, environment and stations
+    endpoints read respira_private (#353, #316).
     """
 
     INSTITUTIONAL_READS = [
         "institution-me",
+        "institution-stations",
         "institution-dashboard",
         "institution-readings",
         "institution-environment",

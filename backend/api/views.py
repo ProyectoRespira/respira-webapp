@@ -19,7 +19,13 @@ from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import generics, mixins, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -30,10 +36,18 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import GenericViewSet, ModelViewSet, ReadOnlyModelViewSet
 
 from backend.client_ip import get_client_ip
-from private_data.service import station_environment, station_pm_series
+from private_data.service import (
+    latest_pm_readings,
+    station_environment,
+    station_pm_series,
+)
 
 from . import invitations
-from .airgradient import AirGradientError, location_id_for_station
+from .airgradient import (
+    STATION_CODE_PREFIX,
+    AirGradientError,
+    location_id_for_station,
+)
 from .background import run_after_response
 from .aqi import classify_aqi, round_aqi
 from .models import (
@@ -66,7 +80,7 @@ from .permissions import (
     IsInstitutionUser,
     IsOwnInstitution,
 )
-from .public_visibility import public_stations_for
+from .public_visibility import PublicationControlUnavailable, public_stations_for
 from .push import catch_up_follower
 from .station_directory import attach_station_refs
 from .serializers import (
@@ -90,6 +104,7 @@ from .serializers import (
     InstitutionPasswordResetSerializer,
     InstitutionReadingsSerializer,
     InstitutionSerializer,
+    InstitutionStationsSerializer,
     MapSerializer,
     RegionSerializer,
     StationSerializer,
@@ -913,6 +928,76 @@ def _build_institution_dashboard(institution, requested_station_id=None):
     }
 
 
+def _institution_station_refs(institution):
+    """The stations of ``institution``'s valid contracts, once each, by name.
+
+    ``get_institution_contracts`` already keeps only valid contracts and sorts
+    them by station name. An institution holds one contract per station
+    (``unique_institution_station_code_contract``); the codes are still
+    de-duplicated here so the list never depends on that constraint. A code no
+    source gives an id has nothing a client could ask about, and is left out
+    like in the dashboard's selector.
+    """
+    stations = []
+    seen = set()
+    for contract in get_institution_contracts(institution):
+        station = contract.station
+        if station is None or station.id is None or station.station_code in seen:
+            continue
+        seen.add(station.station_code)
+        stations.append(station)
+    return stations
+
+
+def _station_latest(row):
+    """A respira_private PM row as ``latest``, with every field null without one."""
+    if row is None:
+        return dict.fromkeys(("date_localtime", "aqi", "aqi_level", "pm2_5", "pm10"))
+    return {
+        "date_localtime": row.date_localtime,
+        "aqi": round_aqi(row.aqi_pm2_5),
+        "aqi_level": row.aqi_level,
+        "pm2_5": row.pm2_5,
+        "pm10": row.pm10,
+    }
+
+
+def _institution_stations(request, institution):
+    """The ``stations`` of ``GET /api/institution/stations/``.
+
+    Which stations is decided on ``default`` (the valid contracts, then the
+    publication policy) before respira_private is read, and respira_private
+    is only asked about those codes. The policy decides ``is_private`` the way
+    the public API does (:func:`api.public_visibility.public_stations`), so the
+    flag never disagrees with what the public map shows. When the policy cannot
+    be read every station is reported private: the flag fails closed, and the
+    list, which is the caller's own, is still served.
+    """
+    stations = _institution_station_refs(institution)
+    if not stations:
+        return []
+
+    try:
+        public = public_stations_for(request)
+    except PublicationControlUnavailable:
+        public = None
+    latest = latest_pm_readings(stations)
+
+    return [
+        {
+            "id": station.id,
+            "code": station.station_code,
+            "name": station.name,
+            "is_private": public is None or station not in public,
+            "has_environment_metrics": station.station_code.startswith(
+                STATION_CODE_PREFIX
+            ),
+            "latest": _station_latest(latest.get(station.station_code)),
+        }
+        for station in stations
+    ]
+
+
 # How many hourly points each `period` of the readings endpoint spans.
 READINGS_PERIOD_HOURS = {"24h": 24, "7d": 7 * 24, "30d": 30 * 24}
 READINGS_DEFAULT_PERIOD = "7d"
@@ -1338,6 +1423,140 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
 
         payload = station_environment(station, ENVIRONMENT_SERIES_HOURS)
         return Response(InstitutionEnvironmentSerializer(payload).data)
+
+    @extend_schema(
+        summary="List the caller's institution's stations with their latest reading",
+        description=(
+            "Every station the caller's institution holds a valid contract for "
+            "(active, started and not ended, by today's date in Paraguay), "
+            "once each, ordered by name. What the mobile app builds its list "
+            "of the institution's sensors from, private ones included; any "
+            "institution user may read it, `admin` or `member`.\n\n"
+            "- `id`: the registry station id, the same integer the other "
+            "institutional endpoints take as `?station=`.\n"
+            "- `is_private`: the public API does not show the station right "
+            "now (private, or public from a later date). Also `true` for "
+            "every station when the publication policy cannot be read.\n"
+            "- `has_environment_metrics`: an AirGradient station (code "
+            "`respira_<locationId>`), the only kind with CO2, VOC, NOx, "
+            "temperature and humidity in `/api/institution/environment/`.\n"
+            "- `latest`: the station's most recent hourly PM reading in the "
+            "private institutional data, however old. `date_localtime` is the "
+            "start of that hour in Paraguayan time with its offset "
+            "(`2026-12-21T10:00:00-03:00`); `aqi` is its PM2.5 AQI as a whole "
+            "number; `pm2_5` and `pm10` are µg/m³. Every field is `null` when "
+            "there is no reading.\n\n"
+            "Accepts the web session or the mobile app's token "
+            "(`Authorization: Token <token>`, from `POST /api/auth/token/`). "
+            "An empty list when the institution has no valid contract. 503 "
+            "when the private data connection is not configured or cannot be "
+            "read."
+        ),
+        responses={
+            200: OpenApiResponse(
+                InstitutionStationsSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Two stations",
+                        value={
+                            "stations": [
+                                {
+                                    "id": 123,
+                                    "code": "respira_191355",
+                                    "name": "Colegio X",
+                                    "is_private": True,
+                                    "has_environment_metrics": True,
+                                    "latest": {
+                                        "date_localtime": "2026-12-21T10:00:00-03:00",
+                                        "aqi": 57,
+                                        "aqi_level": 2,
+                                        "pm2_5": 14.2,
+                                        "pm10": 20.1,
+                                    },
+                                },
+                                {
+                                    "id": 87,
+                                    "code": "fiuna_14",
+                                    "name": "FIUNA San Lorenzo",
+                                    "is_private": False,
+                                    "has_environment_metrics": False,
+                                    "latest": {
+                                        "date_localtime": None,
+                                        "aqi": None,
+                                        "aqi_level": None,
+                                        "pm2_5": None,
+                                        "pm10": None,
+                                    },
+                                },
+                            ]
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+            401: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description=(
+                    "Only for a caller that sent `Authorization: Token`: the "
+                    "token is unknown, revoked or expired. The app drops it and "
+                    "signs out."
+                ),
+                examples=[
+                    OpenApiExample(
+                        "Expired token",
+                        value={"detail": "Token has expired."},
+                        response_only=True,
+                    )
+                ],
+            ),
+            403: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description=(
+                    "No session and no token, or the account is not linked to "
+                    "an institution."
+                ),
+                examples=[
+                    OpenApiExample(
+                        "Not logged in",
+                        value={
+                            "detail": "Authentication credentials were not provided."
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+            503: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description=(
+                    "The private data connection is not configured or cannot be read."
+                ),
+                examples=[
+                    OpenApiExample(
+                        "Private data unavailable",
+                        value={
+                            "detail": (
+                                "Private institutional data is temporarily unavailable."
+                            )
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+        },
+    )
+    @action(detail=False, methods=["get"])
+    def stations(self, request, *args, **kwargs):
+        """The app's list of the institution's sensors (#316).
+
+        Not ``DeviceFollower``: following a private station is refused by the
+        public guard and such follows are removed, so the institution's
+        sensors reach the app through this authenticated read instead. Under
+        ``institution/`` so it is a private response wherever those are
+        classified by path.
+        """
+        institution = get_institution_for_user(request.user)
+        payload = {"stations": _institution_stations(request, institution)}
+        return Response(InstitutionStationsSerializer(payload).data)
 
     @extend_schema(
         summary="List the alerts recorded for the caller's institution",

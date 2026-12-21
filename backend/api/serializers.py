@@ -1023,6 +1023,58 @@ class InstitutionEnvironmentSerializer(serializers.Serializer):
     readings = InstitutionEnvironmentPointSerializer(many=True)
 
 
+class InstitutionStationLatestSerializer(serializers.Serializer):
+    """A station's most recent hour in respira_private; every field null without one."""
+
+    # The start of the hour, in Paraguayan time with its offset, like the
+    # readings series.
+    date_localtime = serializers.DateTimeField(
+        allow_null=True, default_timezone=REPORT_TIME_ZONE
+    )
+    aqi = serializers.IntegerField(
+        allow_null=True, help_text="PM2.5 AQI of that hour, rounded half up."
+    )
+    aqi_level = serializers.IntegerField(
+        allow_null=True, help_text="The pipeline's AQI level of that hour."
+    )
+    pm2_5 = serializers.FloatField(allow_null=True, help_text="µg/m³")
+    pm10 = serializers.FloatField(allow_null=True, help_text="µg/m³")
+
+
+class InstitutionStationSerializer(serializers.Serializer):
+    """One station the caller's institution holds a valid contract for."""
+
+    id = serializers.IntegerField(
+        help_text=(
+            "Registry station id: what the other institutional endpoints take "
+            "as `?station=`."
+        )
+    )
+    code = serializers.CharField(help_text="The station's `station_code`.")
+    name = serializers.CharField()
+    is_private = serializers.BooleanField(
+        help_text=(
+            "True when the public API does not show the station right now: "
+            "private, scheduled for later, or the publication policy could "
+            "not be read."
+        )
+    )
+    has_environment_metrics = serializers.BooleanField(
+        help_text=(
+            "AirGradient station (code `respira_<locationId>`), the only kind "
+            "that reports CO2, VOC, NOx, temperature and humidity "
+            "(`/api/institution/environment/`)."
+        )
+    )
+    latest = InstitutionStationLatestSerializer()
+
+
+class InstitutionStationsSerializer(serializers.Serializer):
+    """The caller's institution's stations, by name."""
+
+    stations = InstitutionStationSerializer(many=True)
+
+
 class DeviceFollowerSerializer(serializers.ModelSerializer):
     """One station a mobile installation follows.
 
