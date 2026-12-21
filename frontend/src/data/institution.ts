@@ -48,6 +48,11 @@ export const INSTITUTION_ENDPOINTS = {
   // that predates it answers 404, which the panel reads as "not deployed yet"
   // and hides the particle blocks rather than showing an error.
   readings: "/institution/readings/",
+
+  // CO2, VOC, NOx, temperature and humidity for one sensor (#330), from the
+  // private institutional data. 404 (a backend that predates it) and 503
+  // (private data not configured there) both hide the cards.
+  environment: "/institution/environment/",
 } as const;
 
 // --- Institution ------------------------------------------------------------
@@ -317,6 +322,48 @@ export type SensorReadings = {
   station: number;
   period: ReadingsPeriod;
   readings: SensorReading[];
+};
+
+// --- Environment ------------------------------------------------------------
+
+/**
+ * The environmental metrics, named as the API sends them. Units: `co2` ppm,
+ * `temperature_c` °C, `humidity` % (relative). `voc_index` and `nox_index` are
+ * Sensirion indices from 1 to 500 where 100 is the sensor's own average over
+ * the last 24 hours: not concentrations, and without a unit.
+ */
+export type EnvironmentMetric =
+  | "co2"
+  | "voc_index"
+  | "nox_index"
+  | "temperature_c"
+  | "humidity";
+
+export const ENVIRONMENT_METRICS: readonly EnvironmentMetric[] = [
+  "co2",
+  "voc_index",
+  "nox_index",
+  "temperature_c",
+  "humidity",
+];
+
+/** One hour; `ts` is its start, with the `-03:00` offset. Any value may be null. */
+export type EnvironmentPoint = { ts: string } & Record<
+  EnvironmentMetric,
+  number | null
+>;
+
+/**
+ * A sensor's environmental readings (#330). Only AirGradient sensors have
+ * them: any other answers `has_data: false` and a null `latest`.
+ */
+export type SensorEnvironment = {
+  station: number;
+  has_data: boolean;
+  /** The newest hour with data, however old; null when there is none. */
+  latest: EnvironmentPoint | null;
+  /** The last 5 days, hourly, oldest first; gaps are hours of nulls. */
+  readings: EnvironmentPoint[];
 };
 
 /**

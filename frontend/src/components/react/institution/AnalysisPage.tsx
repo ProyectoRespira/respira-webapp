@@ -65,7 +65,9 @@ const key = (value: string) => value as InstitutionCopyKey;
  * about it, one chart with two views, and three figures for the week.
  *
  * PM2.5 and PM10 only. The other measures in the design (CO2, VOC, NOx,
- * temperature, humidity) wait for their data (#330) and are not shown.
+ * temperature, humidity) are on the Resumen as plain values (#330): their
+ * charts here would need reference ranges, which are not decided yet, and a
+ * bar chart that does not colour by level.
  *
  * Mean and median are computed here from the hourly series: up to 30 days of
  * hours is a few hundred numbers, which needs no precomputed table.
