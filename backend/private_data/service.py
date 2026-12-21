@@ -10,6 +10,13 @@ connection can be missing into one answer, ``PrivateDataUnavailable`` (503):
 
 Neither is the caller's fault and neither should take the rest of the panel
 down with it: the client hides what depends on private data and carries on.
+
+Nothing here decides *who* may read a station. Callers resolve the station
+against the institution's valid contracts on ``default`` first
+(``api.models.resolve_institution_station``) and hand the result in: a
+``station_code`` the server derived, never one the client sent. The service
+then finds that code in ``respira_private.stations`` and reads by the id it
+finds there.
 """
 
 import logging
@@ -23,9 +30,9 @@ from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, NotFound
 
-from .models import StationEnvironmentReadings
+from .models import PrivateStation, PrivateStationReading, StationEnvironmentReadings
 from .routers import PRIVATE_DATA_APP, PRIVATE_DATA_DB
 
 logger = logging.getLogger(__name__)
@@ -71,12 +78,98 @@ def _hour_start(moment):
     return moment.astimezone(dt_timezone.utc).replace(minute=0, second=0, microsecond=0)
 
 
+def _private_station(station) -> PrivateStation:
+    """``station``'s row in respira_private.stations. Call inside ``private_read``.
+
+    Looked up by ``station_code``, the station's identity; the id read here is
+    the one every private table is keyed by. ``station`` is what the caller
+    resolved against the contracts (a ``StationRef``): its id comes from the
+    registry, and respira-data builds the private ids from that same registry,
+    so the two must agree. If they ever do not, something upstream reassigned
+    an id, and reading by either one could show one institution another
+    station's data: refuse (503) and log, rather than guess.
+
+    A code respira_private does not list is a 404: the sensor is contracted
+    but the pipeline has nothing for it, which the panel shows like a sensor
+    it cannot find.
+    """
+    row = PrivateStation.objects.filter(station_code=station.station_code).first()
+    if row is None:
+        raise NotFound("This institution does not have an assigned sensor.")
+    if station.id is not None and row.id != station.id:
+        logger.error(
+            "respira_private.stations id %s for %s does not match the registry id %s",
+            row.id,
+            station.station_code,
+            station.id,
+        )
+        raise PrivateDataUnavailable()
+    return row
+
+
+def _hour_window(hours: int, now=None):
+    """The first and last hour starts of a ``hours``-long series ending now."""
+    end = _hour_start(now or timezone.now())
+    return end - timedelta(hours=hours - 1), end
+
+
+def station_pm_series(station, hours: int, now=None) -> dict:
+    """The last ``hours`` hours of PM2.5 / PM10 for ``station``, from respira_private.
+
+    Read from the private copy of ``station_readings_gold`` so a private
+    station, and a station held from publication, have their series too.
+    Returns ``{"station": <id>, "readings": [...]}``, the id being the one
+    respira_private keys the station by.
+
+    The series is laid out on the clock, not on the rows that happen to exist:
+    every hour of the window is present, and an hour the pipeline has no
+    reading for carries ``None``. That keeps a gap visible as a gap — a chart
+    drawing only the rows it got would join the hours on either side of an
+    outage as if the air had been measured in between.
+
+    The window ends at the start of the current hour. That hour's average is
+    rarely in yet, so the last point is usually null; it is kept so the series
+    always ends "now" and a client never mistakes a late pipeline for a
+    shorter period.
+
+    About time: ``date_localtime`` is, despite its name, a ``timestamptz`` —
+    the instant the hour starts, as dbt truncates it from the measurement
+    time — so Django reads it as an aware UTC datetime and the instants here
+    are true instants. They are only *rendered* in Paraguayan time, by the
+    serializer. Whole-hour offsets make the UTC and local hour boundaries
+    coincide, so bucketing in UTC is exact.
+    """
+    start, end = _hour_window(hours, now)
+    with private_read():
+        private_station = _private_station(station)
+        rows = list(
+            PrivateStationReading.objects.filter(
+                station_id=private_station.id,
+                date_localtime__gte=start,
+                date_localtime__lt=end + timedelta(hours=1),
+            )
+            .order_by("date_localtime")
+            .values_list("date_localtime", "pm2_5", "pm10")
+        )
+
+    by_hour = {_hour_start(moment): (pm25, pm10) for moment, pm25, pm10 in rows}
+    series = []
+    for offset in range(hours):
+        hour = start + timedelta(hours=offset)
+        pm25, pm10 = by_hour.get(hour, (None, None))
+        series.append({"ts": hour, "pm25": pm25, "pm10": pm10})
+    return {"station": private_station.id, "readings": series}
+
+
 def _metrics(row) -> dict:
     return {metric: getattr(row, metric) for metric in ENVIRONMENT_METRICS}
 
 
-def station_environment(station_id: int, hours: int, now=None) -> dict:
+def station_environment(station, hours: int, now=None) -> dict:
     """A station's latest environmental reading and its last ``hours`` hours.
+
+    ``station`` is resolved like :func:`station_pm_series`'s, and the result
+    carries the same ``station`` id.
 
     ``latest`` is the station's newest row, however old, with the instant its
     hour starts as ``ts`` — ``None`` when the station has no row at all, which
@@ -84,17 +177,18 @@ def station_environment(station_id: int, hours: int, now=None) -> dict:
     flag.
 
     ``readings`` is laid out on the clock like the PM series
-    (``api.views._hourly_pm_series``): one point per hour, oldest first,
-    ending at the start of the current hour, with every metric ``None`` for an
-    hour that has no row. A gap stays a gap. Instants are aware UTC datetimes;
-    the serializer renders them in Paraguayan time.
+    (:func:`station_pm_series`): one point per hour, oldest first, ending at
+    the start of the current hour, with every metric ``None`` for an hour that
+    has no row. A gap stays a gap. Instants are aware UTC datetimes; the
+    serializer renders them in Paraguayan time.
     """
-    now = now or timezone.now()
-    end = _hour_start(now)
-    start = end - timedelta(hours=hours - 1)
-    readings = StationEnvironmentReadings.objects.filter(station_id=station_id)
+    start, end = _hour_window(hours, now)
 
     with private_read():
+        private_station = _private_station(station)
+        readings = StationEnvironmentReadings.objects.filter(
+            station_id=private_station.id
+        )
         latest_row = readings.order_by("-date_localtime").first()
         rows = list(
             readings.filter(
@@ -115,7 +209,12 @@ def station_environment(station_id: int, hours: int, now=None) -> dict:
         if latest_row is not None
         else None
     )
-    return {"has_data": latest is not None, "latest": latest, "readings": series}
+    return {
+        "station": private_station.id,
+        "has_data": latest is not None,
+        "latest": latest,
+        "readings": series,
+    }
 
 
 def check_read() -> dict:

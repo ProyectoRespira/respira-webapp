@@ -573,6 +573,14 @@ LANGUAGE_CODE = "en-us"
 
 TIME_ZONE = "UTC"
 
+# The calendar institutional contracts run on. A contract's start_date and
+# end_date are days as lived in Paraguay, so "today" for deciding whether a
+# contract grants access is today there, not in UTC (which turns over at 21:00
+# local). Paraguay has kept UTC-3 all year since 2024; the IANA zone carries
+# that from tzdata 2024b on (requirements.txt pins tzdata). TIME_ZONE above
+# stays UTC for storage and the admin.
+CONTRACT_TIME_ZONE = "America/Asuncion"
+
 USE_I18N = True
 
 USE_TZ = True

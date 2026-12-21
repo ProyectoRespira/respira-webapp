@@ -62,7 +62,7 @@ Table ownership between Django-owned data (`django_admin`) and the data pipeline
 
 ## Database — Private institutional data (`private_data`)
 
-A second, read-only connection, alias `private_data`, for the data served only to institutions and never published: the `respira_private` schema built by respira-data's dbt project of the same name. Today the institutional panel reads the hourly CO2, VOC, NOx, temperature and humidity readings from it (`GET /api/institution/environment/`).
+A second, read-only connection, alias `private_data`, for the data served only to institutions and never published: the `respira_private` schema built by respira-data's dbt project of the same name. The institutional panel reads from it, for public and private sensors alike, the hourly PM2.5 / PM10 series (`GET /api/institution/readings/`) and the hourly CO2, VOC, NOx, temperature and humidity readings (`GET /api/institution/environment/`). Which sensor a caller may read is decided first on `default`, from the institution's valid contracts (active, started and not ended, by today's date in `CONTRACT_TIME_ZONE`, `America/Asuncion`); the private connection is only asked for that sensor, by its `station_code`.
 
 | Variable                            | Required                    | Default                     | Where used                    | Notes |
 | ----------------------------------- | --------------------------- | --------------------------- | ----------------------------- | ----- |
@@ -76,7 +76,7 @@ The SSL variables below apply to both connections.
 
 How the connection is fixed, regardless of these variables:
 
-- **`search_path` is `respira_private` and nothing else.** An unqualified table name on `private_data` resolves there or nowhere, so `.using("private_data")` cannot reach `respira_gold` or `django_admin`; `default` keeps its own `django_admin, respira_gold, public`, without `respira_private`.
+- **`search_path` is `respira_private` and nothing else.** An unqualified table name on `private_data` resolves there or nowhere, so `.using("private_data")` cannot reach `respira_gold` or `django_admin`; `default` keeps its own `django_admin, respira_gold, respira_control, public`, without `respira_private`.
 - **Read-only.** Every transaction on it starts read-only (`default_transaction_read_only=on`), on top of the role's grants and of the ORM guard (`api.gold.ReadOnlyGoldModel`) that every private model inherits.
 - **Routing.** `private_data.routers.PrivateDataRouter` sends the models of the `private_data` app there and nothing else; Django never migrates onto it. The tables have no Django migration: respira-data owns their DDL, and tests create a throwaway copy (`private_data/testing.py`).
 
@@ -84,9 +84,9 @@ When the credentials are missing:
 
 | Context | Behaviour |
 | --- | --- |
-| `BACKEND_DEBUG=true` (local) | Falls back to the `BACKEND_POSTGRES_*` credentials, still read-only and with the private `search_path`. If the table is not there, the endpoint answers 503 and the panel hides the cards. |
+| `BACKEND_DEBUG=true` (local) | Falls back to the `BACKEND_POSTGRES_*` credentials, still read-only and with the private `search_path`. If the tables are not there, both endpoints answer 503: the PM charts show their error state and the environment cards are hidden. |
 | `manage.py test` (CI and local) | Always uses the default connection's credentials and database, so it shares the test database Django creates. |
-| Production (`BACKEND_DEBUG=false`) | The alias is not defined. Startup is unaffected; the environment endpoint answers 503 and the panel hides the cards. |
+| Production (`BACKEND_DEBUG=false`) | The alias is not defined. Startup is unaffected; the readings and environment endpoints answer 503 and the panel shows its PM charts in their error state and hides the environment cards. |
 
 Check the connection after a deploy or a grant change with `python manage.py check_private_data`: it prints the role, the `search_path` and whether transactions are read-only, reads each private table, and exits non-zero when the alias is missing or cannot read.
 

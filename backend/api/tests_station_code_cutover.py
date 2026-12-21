@@ -24,6 +24,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from private_data.testing import PrivateDataTestCase
+
 from .control import StationCatalog, StationIdRegistry
 from .models import (
     ActionLog,
@@ -196,12 +198,14 @@ class NoCrossDatabaseJoinTests(CutoverTestCase):
                 self.assertNotIn("station_catalog", sql)
 
 
-class NumericIdTests(CutoverTestCase):
+class NumericIdTests(CutoverTestCase, PrivateDataTestCase):
     def test_dashboard_and_readings_answer_in_registry_ids(self):
         self.contract(self.school, self.station)
         StationReadingsGold.seed_for_tests(
             station=self.station, date_utc=timezone.now(), aqi_pm2_5=40
         )
+        # The readings come from respira_private, keyed by the same id.
+        self.seed_private_station(self.station)
 
         dashboard = self.client.get(reverse("institution-dashboard")).json()
         self.assertEqual(dashboard["sensor"]["id"], 101)

@@ -346,10 +346,14 @@ def institution_stations(institution):
     reaches this institution's audience only, never the co-tenant's. Cannot
     repeat a station: ``(institution, station_code)`` is unique. A list of
     :class:`~api.station_directory.StationRef`, private stations included.
+
+    Every contract, valid today or not: this feeds the admin's own pickers,
+    where an operator prepares a rule or a broadcast ahead of a contract's
+    start. What an institution *reads* goes through the valid ones only.
     """
     return [
         contract.station
-        for contract in get_institution_contracts(institution)
+        for contract in get_institution_contracts(institution, valid_only=False)
         if contract.station is not None
     ]
 

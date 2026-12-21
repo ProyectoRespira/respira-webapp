@@ -10,9 +10,12 @@ SELECT-only: ``ReadOnlyGoldModel`` refuses ORM writes, and the connection
 starts every transaction read-only (see ``DATABASES["private_data"]``).
 
 ``respira_private`` also carries ``stations``, ``regions`` and
-``station_readings_gold`` with the same columns and ids as respira_gold. They
-need no models here: ``api.models.Stations`` and friends read them with
-``.using("private_data")``.
+``station_readings_gold`` with the same columns and ids as respira_gold. The
+panel reads the first and the last through the models below rather than
+through ``api.models.Stations`` with ``.using("private_data")``: a model of this
+app is only ever routed to ``private_data``, so a read that forgets
+``.using()`` cannot quietly fall back to gold, which leaves private stations
+out.
 """
 
 from django.db import models
@@ -65,6 +68,61 @@ class StationEnvironmentReadings(PrivateDataModel):
     class Meta:
         managed = False
         db_table = "station_environment_readings"
+
+    def __str__(self):
+        return f"station {self.station_id} @ {self.date_localtime:%Y-%m-%d %H:%M}"
+
+
+class PrivateStation(PrivateDataModel):
+    """One station as the institutional panel sees it, private ones included.
+
+    Mirrors ``respira_private.stations`` (respira-data
+    ``respira_private__stations``): every station of the project, public or
+    private, with the same ``id`` as ``api.Stations`` and as
+    ``respira_control.station_id_registry`` (assigned once per
+    ``station_code`` and never reused). Only the columns the backend reads.
+    """
+
+    id = models.BigIntegerField(primary_key=True)
+    station_code = models.CharField(max_length=255)
+    name = models.CharField(max_length=255)
+    latitude = models.FloatField(null=True)
+    longitude = models.FloatField(null=True)
+    is_station_on = models.BooleanField(default=False)
+
+    class Meta:
+        managed = False
+        db_table = "stations"
+
+    def __str__(self):
+        return self.name or self.station_code
+
+
+class PrivateStationReading(PrivateDataModel):
+    """Hourly PM per station, private stations included.
+
+    Mirrors ``respira_private.station_readings_gold`` (respira-data
+    ``respira_private__station_readings_gold``): gold's columns, one row per
+    station and hour, unique on ``(station_id, date_localtime)``. Unlike gold
+    it keeps a station's history while the station is held from publication.
+    Only the columns the backend reads.
+    """
+
+    # Surrogate key of (station_id, date_localtime), built by dbt.
+    id = models.BigIntegerField(primary_key=True)
+    station_id = models.BigIntegerField()
+    # A timestamptz despite the name: the instant the hour starts (see
+    # ``private_data.service.station_pm_series``).
+    date_localtime = models.DateTimeField()
+    pm2_5 = models.FloatField(null=True)
+    pm10 = models.FloatField(null=True)
+    aqi_pm2_5 = models.FloatField(null=True)
+    aqi_pm10 = models.FloatField(null=True)
+    aqi_level = models.IntegerField(null=True)
+
+    class Meta:
+        managed = False
+        db_table = "station_readings_gold"
 
     def __str__(self):
         return f"station {self.station_id} @ {self.date_localtime:%Y-%m-%d %H:%M}"
