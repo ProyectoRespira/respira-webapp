@@ -494,12 +494,76 @@ const es = {
   logHistoryTitle: "Historial",
   logNoAqi: "AQI sin registrar",
 
-  alertsRulesTitle: "Cuándo avisar",
-  alertsRuleAqi: "Calidad del aire",
-  alertsRuleAqiSub: "Cuando el AQI supere {threshold}",
-  alertsRuleNoThreshold: "Sin umbral configurado",
+  // Alert rules (#339): the list, the pause/resume action and the new-rule
+  // form. Only admins see the actions; members get `alertsMemberNotice`.
+  alertsRulesTitle: "Reglas de alerta",
+  alertsRulesIntro:
+    "Cada regla avisa a quienes siguen este sensor en la app de Respira cuando el AQI supera su umbral. Avisa una vez por episodio y queda lista otra vez cuando el aire baja.",
+  alertsRuleThreshold: "Cuando el AQI supere {threshold}",
   alertsRuleActive: "Activa",
   alertsRulePaused: "Pausada",
+  alertsRuleFiring: "Aviso en curso",
+  alertsRuleLastSent: "Último aviso: {date}",
+  alertsRuleNeverSent: "Todavía no avisó",
+  alertsRecipientsNone: "Nadie sigue este sensor en la app todavía",
+  alertsRecipientsOne: "Llega a 1 dispositivo",
+  alertsRecipientsMany: "Llega a {count} dispositivos",
+  alertsRecipientsHelp:
+    "Dispositivos que siguen este sensor en la app de Respira y reciben notificaciones.",
+  alertsPreviewLabel: "Notificación",
+  alertsRulePause: "Pausar",
+  alertsRuleResume: "Reactivar",
+  alertsRulePauseLabel: "Pausar la regla de AQI sobre {threshold}",
+  alertsRuleResumeLabel: "Reactivar la regla de AQI sobre {threshold}",
+  alertsRuleSaving: "Guardando…",
+  alertsRulePausedDone: "Regla pausada.",
+  alertsRuleResumedDone: "Regla reactivada.",
+  alertsToggleError: "No pudimos cambiar la regla. Volvé a intentar.",
+  alertsForbidden:
+    "Solo un administrador de tu institución puede hacer este cambio.",
+  alertsEmptyTitle: "Este sensor no tiene reglas de alerta",
+  alertsEmptyBodyAdmin:
+    "Creá una con «Nueva regla» para avisar a quienes siguen el sensor.",
+  alertsEmptyBodyMember: "Un administrador de tu institución puede crearla.",
+  alertsUnavailableTitle: "Las reglas todavía no se pueden ver desde el panel",
+  alertsUnavailableBody:
+    "Mientras tanto las configura el equipo de Respira. Escribinos si querés cambiarlas.",
+  alertsMemberNotice:
+    "Tenés acceso de miembro: podés ver las reglas; solo los administradores las crean o las pausan.",
+  alertsEditByRespira: "Para editar o borrar una regla, escribinos.",
+  alertsNewRule: "Nueva regla",
+  alertsFormTitle: "Nueva regla",
+  alertsFormSensor: "Sensor",
+  alertsFormThreshold: "Avisar cuando el AQI supere",
+  alertsFormThresholdHelp:
+    "Un número del 1 al 499. Como referencia: hasta 100 el aire es moderado; desde 151, dañino.",
+  alertsFormThresholdLevel: "Avisa desde «{level}».",
+  alertsFormTitleLabel: "Título de la notificación",
+  alertsFormTitlePlaceholderIndustria: "Aire dañino en la planta",
+  alertsFormTitlePlaceholderColegio: "Aire dañino en el colegio",
+  alertsFormBodyLabel: "Mensaje",
+  alertsFormBodyHelp:
+    "Escribí {station} y lo reemplazamos por el nombre del sensor.",
+  alertsFormBodyPlaceholderIndustria:
+    "El aire en {station} superó el umbral. Usá protección respiratoria y evitá tareas al aire libre.",
+  alertsFormBodyPlaceholderColegio:
+    "El aire en {station} superó el umbral. Hoy el recreo y la educación física van bajo techo.",
+  alertsFormActive: "Activar la regla al crearla",
+  alertsFormImmediateHelp:
+    "Si el aire ya supera el umbral, avisamos enseguida (entre las 06:00 y las 22:00).",
+  alertsFormSubmit: "Crear regla",
+  alertsFormSubmitting: "Creando…",
+  alertsFormCancel: "Cancelar",
+  alertsFormThresholdInvalid: "Ingresá un número entero del 1 al 499.",
+  alertsFormThresholdDuplicate:
+    "Este sensor ya tiene una regla con ese umbral.",
+  alertsFormTitleRequired: "Escribí el título de la notificación.",
+  alertsFormBodyRequired: "Escribí el mensaje de la notificación.",
+  alertsFormStationError: "Este sensor ya no está asignado a tu institución.",
+  alertsFormError: "No pudimos crear la regla. Volvé a intentar.",
+  alertsCreated: "Regla creada.",
+  alertsCreatedFiring:
+    "Regla creada. El aire ya supera el umbral: avisamos a quienes siguen el sensor.",
   alertsGroups: "Grupos sensibles",
   // The sensitive-group catalog, by its fixed key (api 0012). The API sends a
   // Spanish label; it is shown only for a key added after these.
@@ -509,8 +573,6 @@ const es = {
   groupInfants: "Bebés",
   groupChildren: "Niños",
   groupDiabetes: "Diabetes",
-  alertsManagedByRespira:
-    "Las reglas las configura el equipo de Respira. Escribinos si querés cambiarlas.",
 
   // --- Shared states -------------------------------------------------------
   errorTitle: "No pudimos cargar estos datos",
@@ -946,12 +1008,75 @@ const en: Translation = {
   logHistoryTitle: "History",
   logNoAqi: "AQI not recorded",
 
-  alertsRulesTitle: "When to alert",
-  alertsRuleAqi: "Air quality",
-  alertsRuleAqiSub: "When the AQI goes above {threshold}",
-  alertsRuleNoThreshold: "No threshold set",
+  alertsRulesTitle: "Alert rules",
+  alertsRulesIntro:
+    "Each rule notifies the people following this sensor in the Respira app when the AQI goes above its threshold. It alerts once per episode and is ready again once the air comes back down.",
+  alertsRuleThreshold: "When the AQI goes above {threshold}",
   alertsRuleActive: "Active",
   alertsRulePaused: "Paused",
+  alertsRuleFiring: "Alert in progress",
+  alertsRuleLastSent: "Last alert: {date}",
+  alertsRuleNeverSent: "Hasn't alerted yet",
+  alertsRecipientsNone: "Nobody follows this sensor in the app yet",
+  alertsRecipientsOne: "Reaches 1 device",
+  alertsRecipientsMany: "Reaches {count} devices",
+  alertsRecipientsHelp:
+    "Devices that follow this sensor in the Respira app and receive notifications.",
+  alertsPreviewLabel: "Notification",
+  alertsRulePause: "Pause",
+  alertsRuleResume: "Resume",
+  alertsRulePauseLabel: "Pause the rule for AQI above {threshold}",
+  alertsRuleResumeLabel: "Resume the rule for AQI above {threshold}",
+  alertsRuleSaving: "Saving…",
+  alertsRulePausedDone: "Rule paused.",
+  alertsRuleResumedDone: "Rule resumed.",
+  alertsToggleError: "We couldn't change the rule. Please try again.",
+  alertsForbidden:
+    "Only an administrator of your institution can make this change.",
+  alertsEmptyTitle: "This sensor has no alert rules",
+  alertsEmptyBodyAdmin:
+    "Create one with “New rule” to notify the people who follow the sensor.",
+  alertsEmptyBodyMember: "An administrator of your institution can create one.",
+  alertsUnavailableTitle: "Rules can't be viewed from the panel yet",
+  alertsUnavailableBody:
+    "In the meantime the Respira team sets them up. Write to us if you want to change them.",
+  alertsMemberNotice:
+    "You have member access: you can see the rules; only administrators create or pause them.",
+  alertsEditByRespira: "To edit or delete a rule, write to us.",
+  alertsNewRule: "New rule",
+  alertsFormTitle: "New rule",
+  alertsFormSensor: "Sensor",
+  alertsFormThreshold: "Alert when the AQI goes above",
+  alertsFormThresholdHelp:
+    "A number from 1 to 499. For reference: up to 100 the air is moderate; from 151, unhealthy.",
+  alertsFormThresholdLevel: "Alerts from “{level}”.",
+  alertsFormTitleLabel: "Notification title",
+  alertsFormTitlePlaceholderIndustria: "Unhealthy air at the plant",
+  alertsFormTitlePlaceholderColegio: "Unhealthy air at school",
+  alertsFormBodyLabel: "Message",
+  alertsFormBodyHelp:
+    "Write {station} and we'll replace it with the sensor's name.",
+  alertsFormBodyPlaceholderIndustria:
+    "The air at {station} went above the threshold. Use respiratory protection and avoid outdoor tasks.",
+  alertsFormBodyPlaceholderColegio:
+    "The air at {station} went above the threshold. Recess and PE stay indoors today.",
+  alertsFormActive: "Turn the rule on when it's created",
+  alertsFormImmediateHelp:
+    "If the air is already above the threshold, we alert right away (between 06:00 and 22:00).",
+  alertsFormSubmit: "Create rule",
+  alertsFormSubmitting: "Creating…",
+  alertsFormCancel: "Cancel",
+  alertsFormThresholdInvalid: "Enter a whole number from 1 to 499.",
+  alertsFormThresholdDuplicate:
+    "This sensor already has a rule with that threshold.",
+  alertsFormTitleRequired: "Write the notification title.",
+  alertsFormBodyRequired: "Write the notification message.",
+  alertsFormStationError:
+    "This sensor is no longer assigned to your institution.",
+  alertsFormError: "We couldn't create the rule. Please try again.",
+  alertsCreated: "Rule created.",
+  alertsCreatedFiring:
+    "Rule created. The air is already above the threshold: we notified the people following the sensor.",
   alertsGroups: "Sensitive groups",
   groupElderly: "Older adults",
   groupHeartDisease: "Heart disease",
@@ -959,8 +1084,6 @@ const en: Translation = {
   groupInfants: "Babies",
   groupChildren: "Children",
   groupDiabetes: "Diabetes",
-  alertsManagedByRespira:
-    "The Respira team sets up the rules. Write to us if you want to change them.",
 
   // --- Shared states -------------------------------------------------------
   errorTitle: "We couldn't load this data",
@@ -1398,12 +1521,74 @@ const pt: Translation = {
   logHistoryTitle: "Histórico",
   logNoAqi: "AQI não registrado",
 
-  alertsRulesTitle: "Quando avisar",
-  alertsRuleAqi: "Qualidade do ar",
-  alertsRuleAqiSub: "Quando o AQI passar de {threshold}",
-  alertsRuleNoThreshold: "Sem limite configurado",
+  alertsRulesTitle: "Regras de alerta",
+  alertsRulesIntro:
+    "Cada regra avisa quem segue este sensor no app da Respira quando o AQI passa do limite dela. Avisa uma vez por episódio e fica pronta de novo quando o ar volta a baixar.",
+  alertsRuleThreshold: "Quando o AQI passar de {threshold}",
   alertsRuleActive: "Ativa",
   alertsRulePaused: "Pausada",
+  alertsRuleFiring: "Aviso em andamento",
+  alertsRuleLastSent: "Último aviso: {date}",
+  alertsRuleNeverSent: "Ainda não avisou",
+  alertsRecipientsNone: "Ninguém segue este sensor no app ainda",
+  alertsRecipientsOne: "Chega a 1 dispositivo",
+  alertsRecipientsMany: "Chega a {count} dispositivos",
+  alertsRecipientsHelp:
+    "Dispositivos que seguem este sensor no app da Respira e recebem notificações.",
+  alertsPreviewLabel: "Notificação",
+  alertsRulePause: "Pausar",
+  alertsRuleResume: "Reativar",
+  alertsRulePauseLabel: "Pausar a regra de AQI acima de {threshold}",
+  alertsRuleResumeLabel: "Reativar a regra de AQI acima de {threshold}",
+  alertsRuleSaving: "Salvando…",
+  alertsRulePausedDone: "Regra pausada.",
+  alertsRuleResumedDone: "Regra reativada.",
+  alertsToggleError: "Não conseguimos mudar a regra. Tente de novo.",
+  alertsForbidden:
+    "Só um administrador da sua instituição pode fazer esta mudança.",
+  alertsEmptyTitle: "Este sensor não tem regras de alerta",
+  alertsEmptyBodyAdmin:
+    "Crie uma com «Nova regra» para avisar quem segue o sensor.",
+  alertsEmptyBodyMember: "Um administrador da sua instituição pode criá-la.",
+  alertsUnavailableTitle: "As regras ainda não podem ser vistas no painel",
+  alertsUnavailableBody:
+    "Enquanto isso, a equipe da Respira as configura. Escreva para nós se quiser mudá-las.",
+  alertsMemberNotice:
+    "Você tem acesso de membro: pode ver as regras; só os administradores as criam ou pausam.",
+  alertsEditByRespira: "Para editar ou apagar uma regra, escreva para nós.",
+  alertsNewRule: "Nova regra",
+  alertsFormTitle: "Nova regra",
+  alertsFormSensor: "Sensor",
+  alertsFormThreshold: "Avisar quando o AQI passar de",
+  alertsFormThresholdHelp:
+    "Um número de 1 a 499. Como referência: até 100 o ar é moderado; a partir de 151, prejudicial.",
+  alertsFormThresholdLevel: "Avisa a partir de «{level}».",
+  alertsFormTitleLabel: "Título da notificação",
+  alertsFormTitlePlaceholderIndustria: "Ar prejudicial na fábrica",
+  alertsFormTitlePlaceholderColegio: "Ar prejudicial na escola",
+  alertsFormBodyLabel: "Mensagem",
+  alertsFormBodyHelp:
+    "Escreva {station} e nós o substituímos pelo nome do sensor.",
+  alertsFormBodyPlaceholderIndustria:
+    "O ar em {station} passou do limite. Use proteção respiratória e evite tarefas ao ar livre.",
+  alertsFormBodyPlaceholderColegio:
+    "O ar em {station} passou do limite. Hoje o recreio e a educação física ficam em local coberto.",
+  alertsFormActive: "Ativar a regra ao criá-la",
+  alertsFormImmediateHelp:
+    "Se o ar já estiver acima do limite, avisamos na hora (entre 06:00 e 22:00).",
+  alertsFormSubmit: "Criar regra",
+  alertsFormSubmitting: "Criando…",
+  alertsFormCancel: "Cancelar",
+  alertsFormThresholdInvalid: "Digite um número inteiro de 1 a 499.",
+  alertsFormThresholdDuplicate: "Este sensor já tem uma regra com esse limite.",
+  alertsFormTitleRequired: "Escreva o título da notificação.",
+  alertsFormBodyRequired: "Escreva a mensagem da notificação.",
+  alertsFormStationError:
+    "Este sensor não está mais atribuído à sua instituição.",
+  alertsFormError: "Não conseguimos criar a regra. Tente de novo.",
+  alertsCreated: "Regra criada.",
+  alertsCreatedFiring:
+    "Regra criada. O ar já está acima do limite: avisamos quem segue o sensor.",
   alertsGroups: "Grupos sensíveis",
   groupElderly: "Idosos",
   groupHeartDisease: "Doenças cardíacas",
@@ -1411,8 +1596,6 @@ const pt: Translation = {
   groupInfants: "Bebês",
   groupChildren: "Crianças",
   groupDiabetes: "Diabetes",
-  alertsManagedByRespira:
-    "As regras são configuradas pela equipe da Respira. Escreva para nós se quiser mudá-las.",
 
   // --- Shared states -------------------------------------------------------
   errorTitle: "Não conseguimos carregar estes dados",
