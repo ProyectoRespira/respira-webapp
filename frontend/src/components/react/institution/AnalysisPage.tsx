@@ -553,19 +553,19 @@ function Insights({
       kicker: copy.insightLimitTitle,
       big:
         daysOver == null
-          ? copy.insightLimitPending
+          ? copy.insightNoLimit
           : daysOver === 1
             ? copy.insightDaysOverOne
             : format(copy.insightDaysOver, { count: daysOver }),
       text: [
         h24 != null
           ? format(copy.insightLimitBody, { limit: formatNumber(h24, 0, lang) })
-          : copy.insightLimitBodyPending,
+          : copy.insightLimitBodyNone,
         limit?.annual != null
           ? format(copy.insightAnnual, {
               limit: formatNumber(limit.annual, 0, lang),
             })
-          : copy.insightAnnualPending,
+          : copy.insightAnnualNone,
       ].join(" "),
     });
   }

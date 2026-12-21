@@ -59,8 +59,9 @@ export function ParticleBars({
   bars: ChartBar[];
   ticks: ChartTick[];
   /**
-   * The MADES 24 h limit: a number draws the line, `null` names it as
-   * pending without a line, `undefined` (no limits from the backend) omits it.
+   * The MADES 24 h limit: a number draws the line, `null` (MADES sets no
+   * such limit) says so in the label without a line, `undefined` (no limits
+   * from the backend) omits it.
    */
   limit: number | null | undefined;
   lang: Lang;
@@ -200,7 +201,7 @@ export function ParticleBars({
           >
             {limit != null
               ? format(copy.chartLimit, { value: formatNumber(limit, 0, lang) })
-              : copy.chartLimitPending}
+              : copy.chartNoLimit}
           </span>
         )}
 

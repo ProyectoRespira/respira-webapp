@@ -389,7 +389,7 @@ class InstitutionContractSerializer(serializers.ModelSerializer):
 
 
 class PmLimitSerializer(serializers.Serializer):
-    """One pollutant's MADES limits in µg/m³; ``null`` = not confirmed yet."""
+    """One pollutant's MADES limits in µg/m³; ``null`` = MADES sets no limit."""
 
     h24 = serializers.FloatField(allow_null=True, help_text="24-hour average limit.")
     annual = serializers.FloatField(allow_null=True, help_text="Annual average limit.")
@@ -504,7 +504,7 @@ class InstitutionSerializer(serializers.ModelSerializer):
 
         Built by the model rather than through a numeric field, so a
         whole-number limit reaches the client as ``150`` and not ``150.0``, and
-        an unconfirmed one stays ``null``. One query; all-null if the row is
+        one MADES does not set stays ``null``. One query; all-null if the row is
         missing (see ``MadesPmLimits.current_payload``).
         """
         return MadesPmLimits.current_payload()

@@ -11,6 +11,7 @@ from .models import (
     InstitutionAlertRule,
     InstitutionContract,
     InstitutionType,
+    MadesPmLimits,
     PanelSection,
     PushBroadcast,
     StationDetails,
@@ -241,6 +242,26 @@ class InstitutionForm(forms.ModelForm):
                 )
             cleaned["sections"] = None
         return cleaned
+
+
+# What the operator reads under each MADES limit field. It supersedes the
+# model's own help_text, which still carries the wording of migration 0032
+# ("A confirmar"): changing that would add a migration for a string nobody sees
+# outside this form.
+MADES_LIMIT_HELP = (
+    "µg/m³, per MADES Resolución 259/2015. Leave blank only when the "
+    'resolution sets no limit for it: the panel then shows "Sin límite MADES" '
+    "instead of a number."
+)
+
+
+class MadesPmLimitsForm(forms.ModelForm):
+    """The four limits, with help text saying what a blank one means (#347)."""
+
+    class Meta:
+        model = MadesPmLimits
+        fields = ("pm25_h24", "pm25_annual", "pm10_h24", "pm10_annual")
+        help_texts = {name: MADES_LIMIT_HELP for name in fields}
 
 
 class InstitutionAlertRuleForm(StationReferenceModelForm):
