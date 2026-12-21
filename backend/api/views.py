@@ -1098,10 +1098,11 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
     linked to via ``InstitutionUser`` (see ``IsInstitutionUser`` /
     ``IsOwnInstitution``), never another institution's records.
 
-    ``list`` is scoped through ``get_queryset`` — DRF does not run
-    object-level permissions per row — while ``retrieve`` relies on
-    ``IsOwnInstitution`` so requesting another institution's id by pk still
-    returns 403 rather than leaking its existence via a 200.
+    ``list`` and ``retrieve`` are both scoped through ``get_queryset`` — DRF
+    does not run object-level permissions per row — so another institution's
+    id is a 404, the same answer as an id that does not exist: a 403 would
+    confirm the record is there (#355). ``IsOwnInstitution`` stays as a second
+    check behind the queryset.
     """
 
     serializer_class = InstitutionSerializer
@@ -1121,12 +1122,10 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
     http_method_names = ["get", "post"]
 
     def get_queryset(self):
-        if self.action == "list":
-            institution = get_institution_for_user(self.request.user)
-            if institution is None:
-                return Institution.objects.none()
-            return Institution.objects.filter(pk=institution.pk)
-        return Institution.objects.all()
+        institution = get_institution_for_user(self.request.user)
+        if institution is None:
+            return Institution.objects.none()
+        return Institution.objects.filter(pk=institution.pk)
 
     @extend_schema(
         summary="Retrieve the caller's own institution",

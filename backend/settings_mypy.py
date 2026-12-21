@@ -32,3 +32,4 @@ DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 INSTITUTION_PASSWORD_RESET_URL = "/institucion/restablecer-clave"
 INSTITUTION_EMAIL_LOGO_URL = "/favicon.png"
 ACCOUNT_EMAILS_IN_BACKGROUND = True
+PRIVATE_RESPONSE_PATH_PREFIXES = ["/api/institution/"]

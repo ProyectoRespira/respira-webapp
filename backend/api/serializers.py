@@ -733,6 +733,10 @@ class InstitutionNotificationSerializer(serializers.Serializer):
     alert = serializers.IntegerField(read_only=True, allow_null=True)
 
 
+STATION_NOT_YOURS = "This station is not assigned to your institution."
+ALERT_NOT_YOURS = "This alert does not belong to your institution."
+
+
 class ActionLogSerializer(serializers.ModelSerializer):
     """Create and read the actions an institution recorded.
 
@@ -776,6 +780,14 @@ class ActionLogSerializer(serializers.ModelSerializer):
         # `timestamp` is by the model: what the air was like is a fact the
         # backend records, not something a client gets to state.
         read_only_fields = ["id", "institution", "timestamp", "aqi"]
+        # An id that does not exist answers exactly like one that belongs to
+        # another institution (see `validate_station` / `validate_alert`).
+        # DRF's default, 'Invalid pk "7" - object does not exist.', would tell
+        # a caller probing ids which ones are somebody else's (#355).
+        extra_kwargs = {
+            "station": {"error_messages": {"does_not_exist": STATION_NOT_YOURS}},
+            "alert": {"error_messages": {"does_not_exist": ALERT_NOT_YOURS}},
+        }
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_institution_name(self, obj) -> str:
@@ -800,9 +812,7 @@ class ActionLogSerializer(serializers.ModelSerializer):
         """
         station = resolve_institution_station(self._institution(), value)
         if station is None:
-            raise serializers.ValidationError(
-                "This station is not assigned to your institution."
-            )
+            raise serializers.ValidationError(STATION_NOT_YOURS)
         return station
 
     def validate_alert(self, value):
@@ -810,9 +820,7 @@ class ActionLogSerializer(serializers.ModelSerializer):
             return value
         institution = self._institution()
         if institution is None or value.institution_id != institution.pk:
-            raise serializers.ValidationError(
-                "This alert does not belong to your institution."
-            )
+            raise serializers.ValidationError(ALERT_NOT_YOURS)
         return value
 
     def validate(self, attrs):

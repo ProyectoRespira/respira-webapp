@@ -1,3 +1,4 @@
+import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -6,7 +7,17 @@ from django.test import RequestFactory, SimpleTestCase
 from rest_framework.exceptions import APIException, ValidationError
 
 from .middleware import GlitchTipUserContextMiddleware
-from .telemetry import before_send, initialize_glitchtip
+from .telemetry import (
+    before_send,
+    initialize_glitchtip,
+    install_log_redaction,
+    redact_text,
+)
+
+TOKEN_URL = (
+    "https://api.airgradient.com/public/api/v1/locations/1/measures/past"
+    "?from=20260101T000000Z&token=ag-secret-123"
+)
 
 
 class GlitchTipTelemetryTests(SimpleTestCase):
@@ -31,6 +42,7 @@ class GlitchTipTelemetryTests(SimpleTestCase):
             send_default_pii=False,
             auto_session_tracking=False,
             traces_sample_rate=0.0,
+            include_local_variables=False,
             before_send=before_send,
         )
 
@@ -123,3 +135,101 @@ class GlitchTipTelemetryTests(SimpleTestCase):
             ({"id": "user-id", "role": "admin"},),
         )
         self.assertEqual(set_user.call_args_list[-1].args, (None,))
+
+
+class RedactionTests(SimpleTestCase):
+    """Free-text redaction for log records and GlitchTip events (#355)."""
+
+    def test_redacts_emails_credentials_in_urls_and_authorization_values(self):
+        text = (
+            f"401 Client Error for url: {TOKEN_URL}; "
+            "recipient contacto@bautista.test refused; "
+            "header Bearer abcdefghijklmnopqrstuvwxyz012345"
+        )
+
+        redacted = redact_text(text)
+
+        self.assertNotIn("ag-secret-123", redacted)
+        self.assertNotIn("contacto@bautista.test", redacted)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz012345", redacted)
+        # What is needed to debug stays.
+        self.assertIn("from=20260101T000000Z", redacted)
+        self.assertIn("token=[Filtered]", redacted)
+        self.assertIn("Bearer [Filtered]", redacted)
+
+    def test_leaves_ordinary_prose_alone(self):
+        text = "Token expired for rule 4 (station 12); retrying in 5 minutes"
+        self.assertEqual(redact_text(text), text)
+
+    def test_before_send_redacts_exceptions_messages_and_frame_locals(self):
+        event = {
+            "message": "mail to contacto@bautista.test failed",
+            "logentry": {
+                "message": "Could not reach %s",
+                "params": [TOKEN_URL, 12],
+                "formatted": f"Could not reach {TOKEN_URL}",
+            },
+            "exception": {
+                "values": [
+                    {
+                        "type": "HTTPError",
+                        "value": f"401 Client Error for url: {TOKEN_URL}",
+                        "stacktrace": {
+                            "frames": [
+                                {
+                                    "function": "environment",
+                                    "vars": {"payload": {"co2": 987.65}},
+                                }
+                            ]
+                        },
+                    }
+                ]
+            },
+            "breadcrumbs": {"values": [{"message": "invited contacto@bautista.test"}]},
+        }
+
+        scrubbed = before_send(event, {})
+
+        assert scrubbed is not None
+        flattened = repr(scrubbed)
+        for secret in ("ag-secret-123", "contacto@bautista.test", "987.65"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, flattened)
+        frame = scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]
+        self.assertEqual(frame, {"function": "environment"})
+        self.assertEqual(scrubbed["logentry"]["params"][1], 12)
+
+    def test_log_records_are_redacted_before_any_handler_sees_them(self):
+        install_log_redaction()
+        logger = logging.getLogger("api.airgradient")
+
+        with self.assertLogs(logger, level="ERROR") as captured:
+            try:
+                raise ValueError(f"401 Client Error for url: {TOKEN_URL}")
+            except ValueError:
+                logger.exception("Window failed for contacto@bautista.test")
+
+        output = "\n".join(captured.output)
+        self.assertNotIn("ag-secret-123", output)
+        self.assertNotIn("contacto@bautista.test", output)
+        # The traceback itself is still there, minus the secret.
+        self.assertIn("ValueError: 401 Client Error", output)
+
+    def test_records_with_nothing_to_redact_keep_their_template(self):
+        install_log_redaction()
+        logger = logging.getLogger("api.push")
+
+        with self.assertLogs(logger, level="WARNING") as captured:
+            logger.warning("Broadcast %s batch failed", 7)
+
+        record = captured.records[0]
+        self.assertEqual(record.msg, "Broadcast %s batch failed")
+        self.assertEqual(record.args, (7,))
+
+    def test_installing_twice_wraps_the_factory_once(self):
+        install_log_redaction()
+        factory = logging.getLogRecordFactory()
+
+        install_log_redaction()
+
+        self.assertIs(logging.getLogRecordFactory(), factory)

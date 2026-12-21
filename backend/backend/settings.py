@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 from pathlib import Path
 from typing import Any
 
-from .telemetry import initialize_glitchtip
+from .telemetry import initialize_glitchtip, install_log_redaction
 
 load_dotenv()
 
@@ -77,6 +77,9 @@ initialize_glitchtip(
     environment=os.getenv("GLITCHTIP_ENVIRONMENT", "").strip(),
     release=os.getenv("GLITCHTIP_RELEASE", "").strip(),
 )
+# Emails and credentials are redacted from every log record, whichever logger
+# writes it and wherever it ends up (stderr, GlitchTip). See backend.telemetry.
+install_log_redaction()
 
 _default_allowed_hosts = [
     "127.0.0.1",
@@ -189,6 +192,9 @@ SPECTACULAR_SETTINGS = {
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # Near the top so it sees the response last, after every other middleware
+    # has had its say — including the error responses they produce.
+    "backend.private_responses.PrivateResponseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -203,6 +209,26 @@ MIDDLEWARE = [
 ]
 
 CORS_ORIGIN_ALLOW_ALL = False
+
+# Responses under these paths are private to whoever asked: they carry
+# `Cache-Control: private, no-store` and `Vary: Cookie, Authorization`, whatever
+# their status, so no shared cache (CDN, proxy) or browser cache keeps them
+# (backend.private_responses). A private endpoint outside them opts in with
+# `PrivateResponseMixin` or `@private_response` instead. Not an environment
+# setting on purpose: which data is private is not a per-deployment choice.
+PRIVATE_RESPONSE_PATH_PREFIXES = [
+    # The institutional panel: session, readings, dashboard, alerts,
+    # notifications, environment, reports and exports.
+    "/api/institution/",
+    "/api/action-logs/",
+    # Account activation, and the mobile token login when it lands next to it.
+    "/api/auth/",
+    # Platform user management: names, emails and roles.
+    "/api/admin/",
+    # Per-device follows and push registration, keyed on the installation id.
+    "/api/device-followers/",
+    "/api/device-installations/",
+]
 
 # Use the environment variable instead of hardcoded whitelist
 # cors_allowed_origins is already defined above
