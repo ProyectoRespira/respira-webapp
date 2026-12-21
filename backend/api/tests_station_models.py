@@ -10,7 +10,13 @@ from datetime import date, timedelta
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
-from .models import Regions, StationDetails, StationOverride, Stations
+from .models import (
+    Regions,
+    StationDetails,
+    StationOverride,
+    Stations,
+    station_details_for,
+)
 
 
 class StationDetailsModelTests(TestCase):
@@ -28,9 +34,10 @@ class StationDetailsModelTests(TestCase):
             station=self.station, serial_number="SN-001"
         )
 
-        self.station.refresh_from_db()
-        self.assertEqual(self.station.details, details)
-        self.assertEqual(details.station, self.station)
+        self.assertEqual(station_details_for(self.station), details)
+        self.assertEqual(details.station_code, self.station.station_code)
+        self.assertEqual(details.station_id, self.station.id)
+        self.assertEqual(details.station.name, self.station.name)
 
     def test_every_documented_field_persists(self):
         StationDetails.objects.create(
@@ -86,12 +93,19 @@ class StationDetailsModelTests(TestCase):
             with transaction.atomic():
                 StationDetails.objects.create(station=self.station)
 
-    def test_details_do_not_add_a_foreign_key_to_the_dbt_table(self):
-        # A FOREIGN KEY against `stations` would break the dbt run that drops
-        # and recreates it, so the relation must stay constraint-free.
-        field = StationDetails._meta.get_field("station")
-        self.assertFalse(field.db_constraint)
-        self.assertTrue(field.one_to_one)
+    def test_details_are_keyed_by_code_without_a_relation_to_gold(self):
+        # Since the cutover there is no relation to `stations` at all: the
+        # details outlive gold dropping a private station.
+        self.assertFalse(StationDetails._meta.get_field("station_id").is_relation)
+        self.assertTrue(StationDetails._meta.get_field("station_code").unique)
+
+    def test_details_survive_the_station_leaving_gold(self):
+        details = StationDetails.objects.create(station=self.station, city="Luque")
+        self.station.delete_for_tests()
+
+        details.refresh_from_db()
+        self.assertEqual(details.city, "Luque")
+        self.assertEqual(details.station.station_code, details.station_code)
 
     def test_str_identifies_the_station(self):
         details = StationDetails.objects.create(station=self.station)

@@ -32,8 +32,8 @@ from .models import (
     get_institution_contracts,
     get_institution_for_user,
     get_institution_role,
-    get_institution_station_ids,
     latest_station_aqi,
+    resolve_institution_station,
     user_role,
 )
 from .public_visibility import public_stations_for
@@ -359,8 +359,15 @@ class FaqCategorySerializer(serializers.ModelSerializer):
 
 
 class InstitutionContractSerializer(serializers.ModelSerializer):
-    """Contract summary nested under the institution's own dashboard view."""
+    """Contract summary nested under the institution's own dashboard view.
 
+    ``station`` is the station's registry id, the same id every other
+    payload uses; the contract itself is keyed by ``station_code``.
+    """
+
+    station = serializers.IntegerField(
+        source="station.id", read_only=True, allow_null=True
+    )
     station_name = serializers.CharField(source="station.name", read_only=True)
 
     class Meta:
@@ -509,8 +516,8 @@ class InstitutionSerializer(serializers.ModelSerializer):
         default, which is the sensor a client showing a single contract would
         want. Clients aware of several sensors read `contracts` instead.
         """
-        contract = get_institution_contracts(obj).first()
-        return InstitutionContractSerializer(contract).data if contract else None
+        contracts = get_institution_contracts(obj)
+        return InstitutionContractSerializer(contracts[0]).data if contracts else None
 
     @extend_schema_field(InstitutionContractSerializer(many=True))
     def get_contracts(self, obj):
@@ -652,6 +659,7 @@ class InstitutionAlertSerializer(serializers.ModelSerializer):
     way for a client to discover a valid value.
     """
 
+    station = serializers.IntegerField(source="station_id", read_only=True)
     station_name = serializers.CharField(source="station.name", read_only=True)
     is_resolved = serializers.SerializerMethodField()
 
@@ -740,6 +748,10 @@ class ActionLogSerializer(serializers.ModelSerializer):
     """
 
     institution_name = serializers.SerializerMethodField()
+    # The station's id in, its id out, as before the cutover. In between it
+    # is resolved against the caller's own contracts (``validate_station``)
+    # and stored as the contract's code.
+    station = serializers.IntegerField(source="station_id")
     station_name = serializers.CharField(source="station.name", read_only=True)
     # `alert` stays the writable id; this is the same alert expanded, so a
     # client rendering a list of actions can show which event each one answered
@@ -780,15 +792,18 @@ class ActionLogSerializer(serializers.ModelSerializer):
     def validate_station(self, value):
         """Reject a station the caller's institution does not hold a contract for.
 
-        A caller with no institution at all resolves to an empty set of allowed
-        stations and lands here too, though in practice ``IsInstitutionUser``
+        The id is only a name for one of the caller's own contracted stations:
+        it is resolved through those contracts, and what is stored is that
+        contract's code. A caller with no institution at all resolves to no
+        station and lands here too, though in practice ``IsInstitutionUser``
         has already answered that case with a 403.
         """
-        if value.pk not in get_institution_station_ids(self._institution()):
+        station = resolve_institution_station(self._institution(), value)
+        if station is None:
             raise serializers.ValidationError(
                 "This station is not assigned to your institution."
             )
-        return value
+        return station
 
     def validate_alert(self, value):
         if value is None:
@@ -807,16 +822,24 @@ class ActionLogSerializer(serializers.ModelSerializer):
         institution individually; this rejects the remaining inconsistent
         combination, where a valid alert is attached to a different station.
         """
+        # `station` arrives under its source, `station_id`, already resolved
+        # to the caller's contracted station by `validate_station`.
+        station = attrs.pop("station_id", None)
+        if station is not None:
+            attrs["station"] = station
         alert = attrs.get("alert")
-        station = attrs.get("station")
-        if alert is not None and station is not None and alert.station_id != station.pk:
+        if (
+            alert is not None
+            and station is not None
+            and alert.station_code != station.station_code
+        ):
             raise serializers.ValidationError(
                 {"alert": "This alert does not belong to the selected station."}
             )
         return attrs
 
     def create(self, validated_data):
-        validated_data["aqi"] = latest_station_aqi(validated_data["station"].pk)
+        validated_data["aqi"] = latest_station_aqi(validated_data["station"].id)
         return super().create(validated_data)
 
 

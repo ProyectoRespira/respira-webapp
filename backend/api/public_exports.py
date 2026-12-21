@@ -61,6 +61,7 @@ from .exports import (
     _range_bounds,
     _stamp_rows,
 )
+from .models import station_details_for
 from .public_visibility import public_stations_for
 
 logger = logging.getLogger(__name__)
@@ -209,7 +210,7 @@ def build_public_export_json(station, rows: list[dict[str, Any]], start, end) ->
     read correctly. Every measurement carries both timestamps for the same
     reason the spreadsheet does.
     """
-    details = getattr(station, "details", None)
+    details = station_details_for(station)
     payload = {
         "sensor": {
             "id": station.id,

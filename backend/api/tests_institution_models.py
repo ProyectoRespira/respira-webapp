@@ -182,7 +182,9 @@ class InstitutionContractModelTests(TestCase):
             monthly_fee=Decimal("90.00"),
         )
 
-        self.assertEqual(self.station.institution_contracts.count(), 2)
+        self.assertEqual(
+            InstitutionContract.objects.filter(station=self.station).count(), 2
+        )
         self.assertCountEqual(
             [first.institution_id, second.institution_id],
             [self.institution.id, self.other_institution.id],
@@ -206,12 +208,29 @@ class InstitutionContractModelTests(TestCase):
                     start_date=date(2026, 6, 1),
                 )
 
-    def test_contract_does_not_add_a_foreign_key_to_the_dbt_table(self):
-        # Same reasoning as StationDetails: a FOREIGN KEY against `stations`
-        # would break the dbt run that drops and recreates it.
-        field = InstitutionContract._meta.get_field("station")
-        self.assertFalse(field.db_constraint)
-        self.assertTrue(field.many_to_one)
+    def test_contract_has_no_relation_to_the_dbt_table(self):
+        # Since the cutover the station is its code: no relation to gold for
+        # a join to follow, or to lose when gold stops listing the station.
+        self.assertFalse(InstitutionContract._meta.get_field("station_id").is_relation)
+
+    def test_a_contract_survives_its_station_leaving_gold(self):
+        contract = InstitutionContract.objects.create(
+            institution=self.institution,
+            station=self.station,
+            start_date=date(2026, 1, 1),
+        )
+        code, station_id = self.station.station_code, self.station.id
+        self.station.delete_for_tests()
+
+        contract = InstitutionContract.objects.get(pk=contract.pk)
+        self.assertEqual(
+            (contract.station_code, contract.station_id), (code, station_id)
+        )
+        # Named after its code once no source knows the station any more.
+        self.assertEqual(contract.station.name, code)
+        self.assertEqual(
+            InstitutionContract.objects.filter(station_code=code).count(), 1
+        )
 
     def test_str_describes_the_contract(self):
         contract = InstitutionContract.objects.create(

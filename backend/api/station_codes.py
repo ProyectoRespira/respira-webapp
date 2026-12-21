@@ -1,21 +1,16 @@
 """Resolve ``station_code`` for the operational models, and gate the cutover on it.
 
-The six models that point at a station through a FK to ``stations.id`` carry
-a ``station_code`` column next to it (see ``api.models.station_code_field``).
-This module fills that column and says whether every row that matters has
-one. ``manage.py backfill_station_codes`` is the operator's way in. The
-cutover that drops the FKs calls :func:`assert_cutover_ready` first, from its
-migration:
-
-    migrations.RunPython(
-        lambda apps, schema_editor: assert_cutover_ready(
-            apps, using=schema_editor.connection.alias
-        ),
-        migrations.RunPython.noop,
-    )
+The six operational models used to point at a station through a FK to
+``stations.id``; ``0036`` gave them a ``station_code`` column beside it. This
+module fills that column and says whether every row that matters has one.
+``manage.py backfill_station_codes`` is the operator's way in. The cutover
+that drops the FKs (``0039_station_code_cutover``) runs only once
+``0038_station_code_cutover_gate`` has applied the unambiguous fills
+(:func:`apply` over :func:`plan`) and passed :func:`assert_cutover_ready`.
 
 Everything takes an ``apps`` registry so that call works with the historical
-models a migration hands it.
+models a migration hands it. After the cutover ``station_id`` is a plain
+integer, the registry id of the code, so the same reads keep working.
 
 Where the code comes from
 -------------------------

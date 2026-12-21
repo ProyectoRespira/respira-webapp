@@ -67,13 +67,22 @@ class StationCodeTestCase(TestCase):
         )
         self.institution = Institution.objects.create(legal_name="Hospital Bautista")
 
-    def contract(self, station_id, **kwargs):
-        return InstitutionContract.objects.create(
+    def contract(self, station_id, station_code="", **kwargs):
+        # Written the way a row looked before the cutover: an id, plus
+        # whatever code the backfill (or an admin edit since) left on it. The
+        # code goes in with `update`, since `save` now derives the id from it.
+        contract = InstitutionContract.objects.create(
             institution=self.institution,
             station_id=station_id,
             start_date=date(2026, 1, 1),
             **kwargs,
         )
+        if station_code:
+            InstitutionContract.objects.filter(pk=contract.pk).update(
+                station_code=station_code
+            )
+            contract.refresh_from_db()
+        return contract
 
     def resolution(self, obj):
         (match,) = [

@@ -605,7 +605,8 @@ class StationScopedToInstitutionTests(TestCase):
         # A GET has no institution yet, so narrowing it here would leave the
         # operator an empty select with nothing explaining why.
         form = PushBroadcastForm()
-        self.assertIn(self.theirs, list(form.fields["station"].queryset))
+        offered = [value for value, _ in form.fields["station"].choices if value]
+        self.assertIn(self.theirs.pk, offered)
 
     # --- multi-station institutions ----------------------------------------
 

@@ -146,19 +146,18 @@ class ReadOnlyAdminEnforcementTests(TestCase):
             self.assertFalse(self.stations_admin.has_add_permission(request), slug)
             self.assertFalse(self.stations_admin.has_delete_permission(request), slug)
 
-    def test_station_change_page_follows_the_details_permission(self):
-        # The station page opens only to edit its inline details, so change
-        # access tracks `change_stationdetails` and not `change_stations`.
-        for slug in ("editor", "admin", "superadmin"):
+    def test_station_change_page_is_read_only_for_every_role(self):
+        # Since the station_code cutover the station page has nothing to
+        # edit: its details and contracts have their own pages, which it
+        # links to. Those pages follow their own models' permissions.
+        for slug in ("viewer", "editor", "admin", "superadmin"):
             user = self._user_with_role(slug, f"{slug}@example.com")
-            self.assertTrue(
+            self.assertFalse(
                 self.stations_admin.has_change_permission(self._request(user)), slug
             )
-
-        viewer = self._user_with_role("viewer", "viewer-change@example.com")
-        self.assertFalse(
-            self.stations_admin.has_change_permission(self._request(viewer))
-        )
+            self.assertTrue(
+                self.stations_admin.has_view_permission(self._request(user)), slug
+            )
 
     def test_station_own_fields_are_never_editable(self):
         # Whatever the role, none of the dbt-written columns can be edited: the
@@ -171,7 +170,7 @@ class ReadOnlyAdminEnforcementTests(TestCase):
             if not field.primary_key
         }
 
-        self.assertEqual(set(self.stations_admin.readonly_fields), editable)
+        self.assertLessEqual(editable, set(self.stations_admin.readonly_fields))
 
     def test_view_permission_follows_role_matrix(self):
         viewer = self._user_with_role("viewer", "viewer@example.com")

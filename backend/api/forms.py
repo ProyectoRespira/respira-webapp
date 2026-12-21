@@ -1,15 +1,160 @@
+from collections import Counter
+
 from django import forms
+from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
+from django.db.models import UniqueConstraint
+from django.forms.models import BaseInlineFormSet
 
 from .models import (
     Institution,
     InstitutionAlertRule,
+    InstitutionContract,
     InstitutionType,
     PanelSection,
     PushBroadcast,
-    Stations,
+    StationDetails,
+    get_institution_contracts,
     ordered_panel_sections,
 )
+from .station_directory import code_for_station_id, station_options, station_ref
+
+
+def _option_choices(stations):
+    """Select options for station references, with the usual empty choice.
+
+    The empty label doubles as the explanation when an institution has nothing
+    under contract, so the operator reads why the list is short rather than
+    meeting a blank select.
+    """
+    options = [(station.id, station.name) for station in stations]
+    empty = "---------" if options else "(no sensor under contract)"
+    return [("", empty), *options]
+
+
+def _all_station_choices():
+    return _option_choices(station_options())
+
+
+class StationChoiceField(forms.ChoiceField):
+    """A station select whose options are ids and whose value is a ``StationRef``.
+
+    The options carry the registry's numeric id (what links and the admin's
+    JavaScript already speak); the cleaned value is the station's
+    :class:`~api.station_directory.StationRef`, whose ``station_code`` is
+    what the record stores. The id is turned into a code through the
+    registry, so a posted id is only ever a way of naming a code the
+    directory knows.
+
+    Offers every station in the catalog and in gold by default, public or
+    private; a form narrows it by assigning ``choices``.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("choices", _all_station_choices)
+        kwargs.setdefault("label", "Station")
+        super().__init__(**kwargs)
+
+    def clean(self, value):
+        value = super().clean(value)
+        if value in self.empty_values:
+            return None
+        code = code_for_station_id(value)
+        if code is None:
+            raise ValidationError(
+                self.error_messages["invalid_choice"],
+                code="invalid_choice",
+                params={"value": value},
+            )
+        return station_ref(code)
+
+
+class StationReferenceModelForm(forms.ModelForm):
+    """A ModelForm for a model addressed by ``station_code``.
+
+    ``station`` is a :class:`StationChoiceField`; the chosen reference is set
+    on the instance in ``clean``, which runs before the model is validated.
+    ``station_code`` itself is not a form field (it is ``editable=False``),
+    so Django leaves the model's unique constraints on it out of the form's
+    validation; ``_post_clean`` checks them, against the instance, and
+    reports a clash on the station select.
+    """
+
+    station = StationChoiceField()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        current = self.instance.station if self.instance.station_code else None
+        if current is not None and current.id is not None:
+            self.initial.setdefault("station", current.id)
+
+    def clean(self):
+        cleaned = super().clean()
+        station = cleaned.get("station")
+        if station is not None:
+            self.instance.station = station
+        return cleaned
+
+    def _post_clean(self):
+        super()._post_clean()
+        if self.errors or not self.instance.station_code:
+            return
+        for constraint in self.instance._meta.constraints:
+            if not (
+                isinstance(constraint, UniqueConstraint)
+                and "station_code" in constraint.fields
+            ):
+                continue
+            try:
+                constraint.validate(type(self.instance), self.instance)
+            except ValidationError as error:
+                self.add_error("station", error.messages)
+        field = self.instance._meta.get_field("station_code")
+        if field.unique:
+            clash = (
+                type(self.instance)
+                ._default_manager.filter(station_code=self.instance.station_code)
+                .exclude(pk=self.instance.pk)
+            )
+            if clash.exists():
+                self.add_error(
+                    "station",
+                    f"{self.instance._meta.verbose_name.capitalize()} for this "
+                    "station already exist.",
+                )
+
+
+class StationReferenceInlineFormSet(BaseInlineFormSet):
+    """Refuses the same station twice in one submission of an inline.
+
+    Each form checks its station against the database, but two new rows in
+    the same submission cannot see each other there; without this the
+    second would reach the unique constraint as an IntegrityError.
+    """
+
+    def clean(self):
+        super().clean()
+        codes = Counter(
+            form.instance.station_code
+            for form in self.forms
+            if form.has_changed()
+            and not self._should_delete_form(form)
+            and form.instance.station_code
+        )
+        if any(count > 1 for count in codes.values()):
+            raise ValidationError("The same sensor is listed more than once.")
+
+
+class InstitutionContractForm(StationReferenceModelForm):
+    class Meta:
+        model = InstitutionContract
+        fields = "__all__"
+
+
+class StationDetailsForm(StationReferenceModelForm):
+    class Meta:
+        model = StationDetails
+        fields = "__all__"
 
 
 def panel_sections_field(**kwargs):
@@ -98,7 +243,7 @@ class InstitutionForm(forms.ModelForm):
         return cleaned
 
 
-class InstitutionAlertRuleForm(forms.ModelForm):
+class InstitutionAlertRuleForm(StationReferenceModelForm):
     """Offers only the sensors that belong to the chosen institution.
 
     A picker listing every station on the platform offers a handful of right
@@ -133,14 +278,10 @@ class InstitutionAlertRuleForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
 
         institution = self._known_institution()
-        if institution is None:
-            # No institution chosen yet: an empty list says "pick one first"
-            # rather than inviting a choice that would have to be rejected.
-            self.fields["station"].queryset = Stations.objects.none()
-        else:
-            self.fields["station"].queryset = Stations.objects.filter(
-                institution_contracts__institution=institution
-            )
+        # No institution chosen yet: an empty list says "pick one first"
+        # rather than inviting a choice that would have to be rejected.
+        stations = institution_stations(institution) if institution else []
+        self.fields["station"].choices = _option_choices(stations)
         self.fields["station"].required = False
         self.fields[
             "station"
@@ -150,7 +291,7 @@ class InstitutionAlertRuleForm(forms.ModelForm):
         """The institution this form is about, from the POST or the instance.
 
         Reads the raw posted value rather than ``cleaned_data``: ``__init__``
-        runs before validation, and the queryset it sets is what that
+        runs before validation, and the choices it sets are what that
         validation then checks the posted station against.
         """
         if self.data:
@@ -167,7 +308,7 @@ class InstitutionAlertRuleForm(forms.ModelForm):
             # about the station it would have resolved is just noise.
             return cleaned
 
-        stations = list(institution_stations(institution))
+        stations = institution_stations(institution)
         if not stations:
             raise forms.ValidationError(
                 {
@@ -199,33 +340,18 @@ class InstitutionAlertRuleForm(forms.ModelForm):
 
 
 def institution_stations(institution):
-    """The stations one institution may be notified about, newest naming first.
+    """The stations one institution may be notified about, by name.
 
-    A queryset because that is the promise being made — an institution's
-    notifications go to an institution's sensors — and it has held through
-    both widenings of the contract: an institution leasing several sensors,
-    and a sensor shared by several institutions. The filter runs from *this*
-    institution's contracts, so a shared sensor reaches this institution's
-    audience only, never the co-tenant's.
-
-    Cannot repeat a station: ``(institution, station)`` is unique, so the join
-    matches at most one contract row per station for a given institution.
+    Read from *this* institution's contracts, by code, so a shared sensor
+    reaches this institution's audience only, never the co-tenant's. Cannot
+    repeat a station: ``(institution, station_code)`` is unique. A list of
+    :class:`~api.station_directory.StationRef`, private stations included.
     """
-    return Stations.objects.filter(
-        institution_contracts__institution=institution
-    ).order_by("name")
-
-
-def _station_choices(stations):
-    """Select options for a station queryset, with the usual empty choice.
-
-    The empty label doubles as the explanation when an institution has nothing
-    under contract, so the operator reads why the list is short rather than
-    meeting a blank select.
-    """
-    options = [(station.pk, station.name) for station in stations]
-    empty = "---------" if options else "(no sensor under contract)"
-    return [("", empty), *options]
+    return [
+        contract.station
+        for contract in get_institution_contracts(institution)
+        if contract.station is not None
+    ]
 
 
 class PushBroadcastForm(forms.Form):
@@ -276,8 +402,7 @@ class PushBroadcastForm(forms.Form):
             "list below to that institution's own sensors."
         ),
     )
-    station = forms.ModelChoiceField(
-        queryset=Stations.objects.order_by("name"),
+    station = StationChoiceField(
         required=False,
         label="Sensor",
         help_text="The sensor whose followers to notify.",
@@ -309,7 +434,7 @@ class PushBroadcastForm(forms.Form):
             # error shows the narrowed list the operator should have seen. The
             # field still accepts any station; `clean` is what judges the pair,
             # because only it knows the scope.
-            self.fields["station"].widget.choices = _station_choices(
+            self.fields["station"].widget.choices = _option_choices(
                 institution_stations(institution)
             )
 
@@ -380,7 +505,8 @@ class PushBroadcastForm(forms.Form):
         if institution is None or station is None:
             return
 
-        if not institution_stations(institution).filter(pk=station.pk).exists():
+        codes = {own.station_code for own in institution_stations(institution)}
+        if station.station_code not in codes:
             self.add_error(
                 "station",
                 f"{station.name} does not belong to {institution}. An "
