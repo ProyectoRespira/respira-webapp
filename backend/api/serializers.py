@@ -4,7 +4,8 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.http import urlsafe_base64_decode
-from rest_framework import serializers
+from rest_framework import serializers, status
+from rest_framework.exceptions import APIException
 from rest_framework.validators import UniqueValidator
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
@@ -531,6 +532,22 @@ class InstitutionSerializer(serializers.ModelSerializer):
         ).data
 
 
+class LoginLockedOut(APIException):
+    """429 for a login django-axes refused, so clients can say "wait".
+
+    Axes flags the lockout on the request and leaves the answer to
+    ``AxesMiddleware``, but the flag lands on DRF's ``Request`` wrapper, which
+    the middleware never sees: a locked-out API login used to come back as the
+    same 400 as a wrong password, while the panel's login form already waits
+    for a 429 to show its "too many attempts" message. Not an account oracle:
+    axes counts failures per email and IP whether or not the email exists.
+    """
+
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    default_detail = "Too many failed login attempts. Try again later."
+    default_code = "locked_out"
+
+
 class InstitutionLoginSerializer(serializers.Serializer):
     """Validates institutional-dashboard login credentials.
 
@@ -552,6 +569,8 @@ class InstitutionLoginSerializer(serializers.Serializer):
         user = authenticate(
             request, username=attrs["email"], password=attrs["password"]
         )
+        if user is None and getattr(request, "axes_locked_out", False):
+            raise LoginLockedOut()
         if user is None or not user.is_active:
             raise serializers.ValidationError("Invalid email or password.")
         attrs["user"] = user
@@ -1002,6 +1021,58 @@ class InstitutionEnvironmentSerializer(serializers.Serializer):
     has_data = serializers.BooleanField()
     latest = InstitutionEnvironmentPointSerializer(allow_null=True)
     readings = InstitutionEnvironmentPointSerializer(many=True)
+
+
+class InstitutionStationLatestSerializer(serializers.Serializer):
+    """A station's most recent hour in respira_private; every field null without one."""
+
+    # The start of the hour, in Paraguayan time with its offset, like the
+    # readings series.
+    date_localtime = serializers.DateTimeField(
+        allow_null=True, default_timezone=REPORT_TIME_ZONE
+    )
+    aqi = serializers.IntegerField(
+        allow_null=True, help_text="PM2.5 AQI of that hour, rounded half up."
+    )
+    aqi_level = serializers.IntegerField(
+        allow_null=True, help_text="The pipeline's AQI level of that hour."
+    )
+    pm2_5 = serializers.FloatField(allow_null=True, help_text="µg/m³")
+    pm10 = serializers.FloatField(allow_null=True, help_text="µg/m³")
+
+
+class InstitutionStationSerializer(serializers.Serializer):
+    """One station the caller's institution holds a valid contract for."""
+
+    id = serializers.IntegerField(
+        help_text=(
+            "Registry station id: what the other institutional endpoints take "
+            "as `?station=`."
+        )
+    )
+    code = serializers.CharField(help_text="The station's `station_code`.")
+    name = serializers.CharField()
+    is_private = serializers.BooleanField(
+        help_text=(
+            "True when the public API does not show the station right now: "
+            "private, scheduled for later, or the publication policy could "
+            "not be read."
+        )
+    )
+    has_environment_metrics = serializers.BooleanField(
+        help_text=(
+            "AirGradient station (code `respira_<locationId>`), the only kind "
+            "that reports CO2, VOC, NOx, temperature and humidity "
+            "(`/api/institution/environment/`)."
+        )
+    )
+    latest = InstitutionStationLatestSerializer()
+
+
+class InstitutionStationsSerializer(serializers.Serializer):
+    """The caller's institution's stations, by name."""
+
+    stations = InstitutionStationSerializer(many=True)
 
 
 class DeviceFollowerSerializer(serializers.ModelSerializer):

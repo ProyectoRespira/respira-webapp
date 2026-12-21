@@ -161,6 +161,60 @@ def station_pm_series(station, hours: int, now=None) -> dict:
     return {"station": private_station.id, "readings": series}
 
 
+def latest_pm_readings(stations) -> dict[str, PrivateStationReading]:
+    """Each station's newest hourly PM row in respira_private, keyed by code.
+
+    For a list of the caller's own stations (``StationRef``s resolved from
+    their valid contracts on ``default``), so the stations are matched in
+    respira_private by code like :func:`_private_station` does, and read in
+    two queries whatever their number: the private ``stations`` rows, then
+    one ``DISTINCT ON`` over ``station_readings_gold`` for the newest row of
+    each.
+
+    A station missing from the result has nothing to show: respira_private
+    does not list it, it has no rows, or its private id disagrees with the
+    registry's. The last is logged as an error and left out, as the single
+    station reads refuse it, but without failing the whole list over one
+    station: nothing is read by an id that might be someone else's.
+
+    Raises ``PrivateDataUnavailable`` like every read here.
+    """
+    stations = [station for station in stations if station.id is not None]
+    if not stations:
+        return {}
+
+    with private_read():
+        private_ids = dict(
+            PrivateStation.objects.filter(
+                station_code__in=[station.station_code for station in stations]
+            ).values_list("station_code", "id")
+        )
+        codes_by_id = {}
+        for station in stations:
+            private_id = private_ids.get(station.station_code)
+            if private_id is None:
+                continue
+            if private_id != station.id:
+                logger.error(
+                    "respira_private.stations id %s for %s does not match the "
+                    "registry id %s",
+                    private_id,
+                    station.station_code,
+                    station.id,
+                )
+                continue
+            codes_by_id[private_id] = station.station_code
+        if not codes_by_id:
+            return {}
+        rows = list(
+            PrivateStationReading.objects.filter(station_id__in=list(codes_by_id))
+            .order_by("station_id", "-date_localtime")
+            .distinct("station_id")
+        )
+
+    return {codes_by_id[row.station_id]: row for row in rows}
+
+
 def _metrics(row) -> dict:
     return {metric: getattr(row, metric) for metric in ENVIRONMENT_METRICS}
 
