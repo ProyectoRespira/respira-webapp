@@ -299,7 +299,7 @@ class PrivateDataSettingsTests(SimpleTestCase):
 
         self.assertEqual(
             default["OPTIONS"]["options"],
-            '-c search_path="django_admin","respira_gold","public"',
+            '-c search_path="django_admin","respira_gold","respira_control","public"',
         )
 
     def test_sqlite_has_no_private_alias(self):
