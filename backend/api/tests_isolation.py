@@ -324,6 +324,7 @@ INSTITUTION_ENTRY_ROUTES = {
     "institution-login",
     "institution-password-reset",
     "institution-password-reset-confirm",
+    "auth-token",
 }
 PUBLIC_ROUTES = (
     GUARDED_PUBLIC_ROUTES
@@ -341,6 +342,8 @@ INSTITUTIONAL_ROUTES = {
     "institution-dashboard": ("get",),
     "institution-readings": ("get",),
     "institution-environment": ("get",),
+    "institution-stations": ("get",),
+    "institution-team": ("get", "post"),
     "institution-alerts": ("get",),
     "institution-notifications": ("get",),
     "institution-report-months": ("get",),
@@ -348,6 +351,10 @@ INSTITUTIONAL_ROUTES = {
     "institution-raw-export": ("get",),
     "institution-logout": ("post",),
     "action-logs-list": ("get", "post"),
+    "alert-rules-list": ("get", "post"),
+    "alert-rules-detail": ("get",),
+    "alert-rules-pause": ("post",),
+    "alert-rules-resume": ("post",),
 }
 
 # Backoffice: platform staff only. Everything in the `admin` namespace (the
@@ -361,6 +368,14 @@ ADMIN_ROUTES = {
     "password_reset_complete",
 }
 ADMIN_NAMESPACE = "admin"
+
+# Institutional routes addressed to one rule. The tests below never reach the
+# lookup: every caller they use is refused by the permission check first.
+ALERT_RULE_OBJECT_ROUTES = {
+    "alert-rules-detail",
+    "alert-rules-pause",
+    "alert-rules-resume",
+}
 
 
 def _routes(resolver, namespace=None, prefix=""):
@@ -807,6 +822,8 @@ class InstitutionalAccessTests(_InstitutionalTestCase):
     def url_for(self, name):
         if name == "institution-detail":
             return reverse(name, args=[self.institution_a.pk])
+        if name in ALERT_RULE_OBJECT_ROUTES:
+            return reverse(name, args=[MISSING_ID])
         return reverse(name)
 
     def test_anonymous_is_refused_everywhere(self):
