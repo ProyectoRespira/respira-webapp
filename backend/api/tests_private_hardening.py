@@ -157,6 +157,11 @@ class PrivateFixtureMixin:
             region=region,
             is_station_on=True,
         )
+        if isinstance(self, PrivateDataTestCase):
+            # The panel reads (readings, environment) look the station up in
+            # respira_private since WEB 06, under the same id and code.
+            for station in (self.station, self.foreign_station):
+                self.seed_private_station(station)
         self.institution = Institution.objects.create(legal_name="Industria Norte")
         InstitutionContract.objects.create(
             institution=self.institution,
