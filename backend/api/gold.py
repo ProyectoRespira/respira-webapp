@@ -47,8 +47,9 @@ class GoldTableWriteError(RuntimeError):
 
 def _blocked(model_name, method_name):
     raise GoldTableWriteError(
-        f"{model_name}.objects.{method_name}() targets a respira_gold table "
-        "owned by the data pipeline; the backend must not write to it."
+        f"{model_name}.objects.{method_name}() targets a table owned by the "
+        "data pipeline (respira_gold or respira_private); the backend must not "
+        "write to it."
     )
 
 

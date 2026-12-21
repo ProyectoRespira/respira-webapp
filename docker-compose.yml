@@ -57,6 +57,13 @@ services:
       # django_admin, respira_gold, respira_control, public prefix — see
       # docs/backend-env-vars.md
       BACKEND_POSTGRES_SCHEMA: ${BACKEND_POSTGRES_SCHEMA:-}
+      # Private institutional data (read-only role; optional) — see
+      # docs/backend-env-vars.md
+      BACKEND_PRIVATE_POSTGRES_USER: ${BACKEND_PRIVATE_POSTGRES_USER:-}
+      BACKEND_PRIVATE_POSTGRES_PASSWORD: ${BACKEND_PRIVATE_POSTGRES_PASSWORD:-}
+      BACKEND_PRIVATE_POSTGRES_HOST: ${BACKEND_PRIVATE_POSTGRES_HOST:-}
+      BACKEND_PRIVATE_POSTGRES_PORT: ${BACKEND_PRIVATE_POSTGRES_PORT:-}
+      BACKEND_PRIVATE_POSTGRES_DB: ${BACKEND_PRIVATE_POSTGRES_DB:-}
       # Database SSL (optional)
       BACKEND_POSTGRES_SSLMODE: ${BACKEND_POSTGRES_SSLMODE:-}
       BACKEND_POSTGRES_SSLROOTCERT: ${BACKEND_POSTGRES_SSLROOTCERT:-}
