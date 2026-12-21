@@ -11,6 +11,7 @@ from .exports import (
 from .invitations import InstitutionActivateView
 from .mobile_auth import MobileTokenView
 from .public_exports import PublicStationExportView
+from .team import InstitutionTeamView
 from .views import (
     ActionLogViewSet,
     AdminUserViewSet,
@@ -81,6 +82,11 @@ urlpatterns = [
         r"institution/export/",
         InstitutionRawExportView.as_view(),
         name="institution-raw-export",
+    ),
+    path(
+        r"institution/team/",
+        InstitutionTeamView.as_view(),
+        name="institution-team",
     ),
     # Under `auth/` rather than `institution/`: it is reached before there is
     # a session, and the mobile token login (`auth/token/`) sits next to it.

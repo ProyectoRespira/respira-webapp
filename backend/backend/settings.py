@@ -153,6 +153,11 @@ REST_FRAMEWORK = {
         "account_activation": _env_str(
             "BACKEND_ACCOUNT_ACTIVATION_THROTTLE", "10/hour"
         ),
+        # Inviting a person from the panel's Team page (api.team). Counted per
+        # signed-in admin, not per IP: the caller is known. Each invite mails
+        # an address the admin typed, so the rate bounds that; bringing in a
+        # whole team at once is what the Admin's Excel import is for.
+        "institution_team_invite": _env_str("BACKEND_TEAM_INVITE_THROTTLE", "20/hour"),
         # The public historical export (api.public_exports). Unauthenticated by
         # design, so this is what stops the endpoint being scripted in a loop:
         # each request walks a range of upstream calls, and the data is free
@@ -196,6 +201,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "RoleEnum": "api.models.UserRole",
         "InstitutionRoleEnum": "api.models.InstitutionRole",
+        "TeamMemberStatusEnum": "api.team.TEAM_MEMBER_STATUS_CHOICES",
     },
 }
 
