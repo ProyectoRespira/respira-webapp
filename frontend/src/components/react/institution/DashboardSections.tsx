@@ -28,8 +28,10 @@ import { AnalysisPage } from "./AnalysisPage";
 import { DownloadCard } from "./DownloadCard";
 import { PanelSidebar } from "./PanelSidebar";
 import { SummaryPage, type AlertsFeed } from "./SummaryPage";
+import { TeamPage } from "./TeamPage";
 import {
   PAGE_TITLE,
+  TEAM_PAGE,
   institutionPages,
   pageFromHash,
   type PanelPage,
@@ -236,8 +238,12 @@ export function DashboardSections({
   const week = useReadings(stationId, "7d");
   // The pages set for this institution in the admin. A hash naming one it
   // does not have (an old link, a page switched off since) opens its first.
-  const allowed = institutionPages(institution?.sections);
-  const shown = allowed.includes(page) ? page : allowed[0];
+  // Equipo is in the menu for admins only. A member who opens it by its link
+  // still lands on it, to be told it is not for their role (#340), rather
+  // than being moved to another page without a word.
+  const allowed = institutionPages(institution?.sections, role);
+  const shown =
+    allowed.includes(page) || page === TEAM_PAGE ? page : allowed[0];
   const pages = allowed.filter(
     (id) => id !== "analisis" || week.status !== "unavailable",
   );
@@ -387,6 +393,13 @@ export function DashboardSections({
                 contract={contractForStation(institution, dashboard.sensor.id)}
                 sensor={dashboard.sensor}
                 stationId={dashboard.sensor.id}
+              />
+            )}
+            {shown === TEAM_PAGE && (
+              <TeamPage
+                role={role}
+                currentEmail={institution?.user?.email ?? null}
+                lang={lang}
               />
             )}
           </div>
