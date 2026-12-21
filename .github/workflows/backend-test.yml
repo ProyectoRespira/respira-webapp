@@ -61,8 +61,8 @@ jobs:
           # Django test client (plain HTTP) isn't redirected with 301s.
           BACKEND_DEBUG: "true"
           # Selects the PostgreSQL branch of settings.DATABASES, which pins
-          # search_path to django_admin,respira_gold,public. Django creates
-          # and drops test_respira_test itself.
+          # search_path to django_admin,respira_gold,respira_control,public.
+          # Django creates and drops test_respira_test itself.
           BACKEND_POSTGRES_DB: respira_test
           BACKEND_POSTGRES_USER: respira
           BACKEND_POSTGRES_PASSWORD: respira

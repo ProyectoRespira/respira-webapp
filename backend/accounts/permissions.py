@@ -48,6 +48,13 @@ from __future__ import annotations
 # independently of platform accounts. Managed like editorial content: anyone
 # who administers the backoffice can maintain it, and the optional link to a
 # user is edited from either side (Contacts page or the user's Contact field).
+# "Station publication" = api.stationcatalog, api.sourcepublicationpolicy,
+# api.stationpublicationpolicy, api.stationpublicationpolicyaudit — the
+# respira_control catalog, policies and their history (api/control.py). Every
+# role may consult them, so `view` is all any role is granted here. Changing a
+# policy is reserved to superusers and checked on `is_superuser` in
+# api.admin_publication, not through these permissions: the Superadmin group
+# holds every model permission, which must not be enough to publish a station.
 # "Administrative configuration" = accounts.user, accounts.role.
 #
 # Note that `change_stationdetails` also gates opening a station's change page
@@ -73,6 +80,10 @@ ROLE_GROUP_PERMISSIONS: dict[str, object] = {
         ("api", "institutionalertrulestate"): ["delete", "view"],
         ("api", "actionlog"): ["view"],
         ("api", "contact"): ["add", "change", "delete", "view"],
+        ("api", "stationcatalog"): ["view"],
+        ("api", "sourcepublicationpolicy"): ["view"],
+        ("api", "stationpublicationpolicy"): ["view"],
+        ("api", "stationpublicationpolicyaudit"): ["view"],
         ("accounts", "user"): ["view"],
         ("accounts", "role"): ["view"],
     },
@@ -95,6 +106,10 @@ ROLE_GROUP_PERMISSIONS: dict[str, object] = {
         ("api", "institutionalertrulestate"): ["view"],
         ("api", "actionlog"): ["view"],
         ("api", "contact"): ["add", "change", "view"],
+        ("api", "stationcatalog"): ["view"],
+        ("api", "sourcepublicationpolicy"): ["view"],
+        ("api", "stationpublicationpolicy"): ["view"],
+        ("api", "stationpublicationpolicyaudit"): ["view"],
     },
     # Viewer: read-only on operational data, admin-owned station data, and
     # editorial content.
@@ -114,6 +129,10 @@ ROLE_GROUP_PERMISSIONS: dict[str, object] = {
         ("api", "institutionalertrulestate"): ["view"],
         ("api", "actionlog"): ["view"],
         ("api", "contact"): ["view"],
+        ("api", "stationcatalog"): ["view"],
+        ("api", "sourcepublicationpolicy"): ["view"],
+        ("api", "stationpublicationpolicy"): ["view"],
+        ("api", "stationpublicationpolicyaudit"): ["view"],
     },
 }
 

@@ -1,0 +1,26 @@
+{% extends "admin/change_list.html" %}
+{% load i18n admin_urls %}
+
+{% block object-tools-items %}
+  {% if can_set_policy %}
+    <li>
+      <a href="{% url 'admin:api_sourcepublicationpolicy_set' %}" class="addlink">
+        Set a source policy
+      </a>
+    </li>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+
+{% block result_list %}
+  {% if sources_without_policy %}
+    <p class="help">
+      Sources without a policy are private, and so is every station they feed
+      unless a station policy says otherwise:
+      {% for code, count in sources_without_policy %}
+        <code>{{ code }}</code> ({{ count }} station{{ count|pluralize }}){% if not forloop.last %}, {% endif %}
+      {% endfor %}
+    </p>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
