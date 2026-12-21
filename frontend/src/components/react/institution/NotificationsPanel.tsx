@@ -48,8 +48,8 @@ const stateForError = (error: unknown): ListState => {
  * the whole difference from `ActionLogPanel`, which is a form plus its history;
  * the two sections sit side by side and neither reads the other's data.
  *
- * Shows what was sent; the rule behind it sits beside it on the Alertas page,
- * read-only, since institutions have no write path for it yet (#339).
+ * Shows what was sent; the rules behind it sit beside it on the Alertas page,
+ * where an admin creates, pauses and resumes them (#339).
  *
  * Both kinds of notification share one list. `type` is what separates them —
  * an AQI alert carries a reading and a threshold, a general announcement

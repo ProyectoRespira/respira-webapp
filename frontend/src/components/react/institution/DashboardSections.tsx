@@ -375,6 +375,9 @@ export function DashboardSections({
               <AlertsPage
                 config={dashboard.alert_config}
                 stationId={dashboard.sensor.id}
+                stationName={dashboard.sensor.name}
+                role={role}
+                kind={kind}
                 lang={lang}
               />
             )}

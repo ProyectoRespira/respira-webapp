@@ -17,8 +17,10 @@ import {
   INSTITUTION_ENDPOINTS,
   type ActionLog,
   type ActionLogDraft,
+  type AlertRuleDraft,
   type Institution,
   type InstitutionAlert,
+  type InstitutionAlertRule,
   type InstitutionDashboard,
   type InstitutionNotification,
   type Paginated,
@@ -449,6 +451,51 @@ export const createActionLog = (draft: ActionLogDraft): Promise<ActionLog> =>
     },
     treat404AsUnavailable: true,
   });
+
+// --- Alert rules ------------------------------------------------------------
+
+/**
+ * The institution's alert rules on one sensor (#336), by threshold. The
+ * endpoint is unpaginated. 404 reads as `unavailable`: a backend that predates
+ * it has no rules to show, which is not a failure of the page.
+ */
+export const fetchAlertRules = (
+  station: number,
+  cookie?: string,
+): Promise<InstitutionAlertRule[]> =>
+  requestJson<InstitutionAlertRule[]>(
+    withStation(INSTITUTION_ENDPOINTS.alertRules, station),
+    { cookie, treat404AsUnavailable: true },
+  );
+
+/**
+ * Creates a rule. Admin only: a member gets `forbidden`. A station outside the
+ * caller's contracts or a repeated threshold is `invalid`, with the detail
+ * under `fieldErrors.station` / `fieldErrors.threshold`.
+ */
+export const createAlertRule = (
+  draft: AlertRuleDraft,
+): Promise<InstitutionAlertRule> =>
+  requestJson<InstitutionAlertRule>(INSTITUTION_ENDPOINTS.alertRules, {
+    method: "POST",
+    body: draft,
+  });
+
+/**
+ * Pauses or resumes a rule and returns it as it now stands. Idempotent on the
+ * backend. A rule that is no longer the institution's (its contract ended) is
+ * `not_found`; a member is `forbidden`.
+ */
+export const setAlertRuleActive = (
+  id: number,
+  active: boolean,
+): Promise<InstitutionAlertRule> =>
+  requestJson<InstitutionAlertRule>(
+    `${INSTITUTION_ENDPOINTS.alertRules}${encodeURIComponent(id)}/${
+      active ? "resume" : "pause"
+    }/`,
+    { method: "POST" },
+  );
 
 // --- Downloads --------------------------------------------------------------
 

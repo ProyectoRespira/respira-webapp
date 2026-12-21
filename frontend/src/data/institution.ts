@@ -53,6 +53,11 @@ export const INSTITUTION_ENDPOINTS = {
   // private institutional data. 404 (a backend that predates it) and 503
   // (private data not configured there) both hide the cards.
   environment: "/institution/environment/",
+
+  // The institution's own alert rules (#336): list, create, and
+  // `{id}/pause/` / `{id}/resume/`. Top-level like `actionLogs`. Members read;
+  // only admins write, and the backend answers a member's write with 403.
+  alertRules: "/alert-rules/",
 } as const;
 
 // --- Institution ------------------------------------------------------------
@@ -471,3 +476,54 @@ export type Paginated<T> = {
 
 /** Matches `note = models.TextField()` with the serializer's non-empty check. */
 export const ACTION_NOTE_MAX_LENGTH = 1000;
+
+// --- Alert rules ------------------------------------------------------------
+
+/**
+ * One of the institution's alert rules (#336): when its sensor's AQI rises
+ * strictly above `threshold`, the sensor's followers in the mobile app get
+ * `push_title` / `push_body`, once per episode.
+ */
+export type InstitutionAlertRule = {
+  id: number;
+  station: number;
+  station_name: string;
+  threshold: number;
+  push_title: string;
+  /** `{station}` is replaced with the sensor's name when it is sent. */
+  push_body: string;
+  /** `false` while paused: the sender skips it. */
+  is_active: boolean;
+  /**
+   * It has notified and the air has not fallen back below the re-arm band
+   * yet, so it will not notify again until it does.
+   */
+  is_firing: boolean;
+  last_notified_at: string | null;
+  /**
+   * Who receives it: devices following the sensor in the app that can get a
+   * push. Followers are anonymous, so a count is all there is.
+   */
+  recipient_devices: number;
+  created_at: string;
+  updated_at: string;
+};
+
+/** What the panel sends to create a rule; `institution` comes from the session. */
+export type AlertRuleDraft = {
+  station: number;
+  threshold: number;
+  push_title: string;
+  push_body: string;
+  is_active: boolean;
+};
+
+/**
+ * The serializer's bounds: AQI tops out at 500 and a rule fires strictly
+ * above its threshold, so 500 could never fire and 0 would always.
+ */
+export const ALERT_THRESHOLD_MIN = 1;
+export const ALERT_THRESHOLD_MAX = 499;
+/** `push_title = CharField(max_length=100)`, `push_body = TextField(max_length=500)`. */
+export const ALERT_TITLE_MAX_LENGTH = 100;
+export const ALERT_BODY_MAX_LENGTH = 500;
