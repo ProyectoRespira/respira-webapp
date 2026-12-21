@@ -480,6 +480,37 @@ class Institution(models.Model):
         return list(PanelSection.values)
 
 
+def contract_today(now=None):
+    """Today in ``settings.CONTRACT_TIME_ZONE`` (Paraguay), the contracts' calendar.
+
+    A contract's dates are days in Paraguay, so the day a contract starts or
+    ends turns over at local midnight (03:00 UTC), not at UTC midnight.
+    """
+    now = now or timezone.now()
+    return timezone.localdate(now, timezone=ZoneInfo(settings.CONTRACT_TIME_ZONE))
+
+
+class InstitutionContractQuerySet(StationCodeQuerySet):
+    def valid_on(self, day):
+        """Contracts that grant access on ``day``: the only ones that do.
+
+        ``active``, already started (``start_date <= day``) and not ended
+        (no ``end_date``, or ``end_date >= day``: the end date is the last day
+        of the contract, inclusive). A draft, a cancelled or an expired
+        contract grants nothing whatever its dates, and an active one stops
+        granting on the day after its end date without anybody touching it.
+        """
+        return self.filter(
+            models.Q(end_date__isnull=True) | models.Q(end_date__gte=day),
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
+            start_date__lte=day,
+        )
+
+    def valid_now(self, now=None):
+        """:meth:`valid_on` today in Paraguay (:func:`contract_today`)."""
+        return self.valid_on(contract_today(now))
+
+
 class InstitutionContract(StationCodeReference):
     """The leasing contract binding an :class:`Institution` to a station.
 
@@ -509,7 +540,13 @@ class InstitutionContract(StationCodeReference):
     The station is ``station_code`` (see :class:`StationCodeReference`), not
     a foreign key to gold: a contract on a private station has to outlive
     gold no longer listing it.
+
+    Only a *valid* contract grants access (see
+    :meth:`InstitutionContractQuerySet.valid_on`): active, started and not
+    ended, judged on today's date in Paraguay.
     """
+
+    objects = InstitutionContractQuerySet.as_manager()
 
     class ContractStatus(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -554,6 +591,14 @@ class InstitutionContract(StationCodeReference):
 
     def __str__(self):
         return f"{self.institution} — {self.station}"
+
+    def is_valid_on(self, day) -> bool:
+        """The same rule as :meth:`InstitutionContractQuerySet.valid_on`."""
+        return (
+            self.contract_status == self.ContractStatus.ACTIVE
+            and self.start_date <= day
+            and (self.end_date is None or self.end_date >= day)
+        )
 
 
 class InstitutionRole(models.TextChoices):
@@ -632,8 +677,16 @@ def get_institution_for_user(user) -> "Institution | None":
     return link.institution if link else None
 
 
-def get_institution_contracts(institution) -> "list[InstitutionContract]":
+def get_institution_contracts(
+    institution, *, valid_only: bool = True
+) -> "list[InstitutionContract]":
     """An institution's contracts, one per leased sensor, by station name.
+
+    Only the contracts valid today (see
+    :meth:`InstitutionContractQuerySet.valid_on`) unless ``valid_only`` is
+    off, which only the admin's own pickers do: an operator may configure a
+    rule for a contract that starts next week. Everything an institution
+    reads goes through the valid ones.
 
     Ordered by station name rather than by signing date: this drives the
     dashboard's sensor selector, where an operator looks for a sensor by name
@@ -648,9 +701,10 @@ def get_institution_contracts(institution) -> "list[InstitutionContract]":
         return []
     from .station_directory import attach_station_refs
 
-    contracts = attach_station_refs(
-        InstitutionContract.objects.filter(institution=institution).order_by("pk")
-    )
+    contracts = InstitutionContract.objects.filter(institution=institution)
+    if valid_only:
+        contracts = contracts.valid_now()
+    contracts = attach_station_refs(contracts.order_by("pk"))
     return sorted(
         contracts,
         key=lambda contract: (str(contract.station).casefold(), contract.pk),
@@ -658,20 +712,21 @@ def get_institution_contracts(institution) -> "list[InstitutionContract]":
 
 
 def get_institution_station_codes(institution) -> set[str]:
-    """Station codes an institution is entitled to act on.
+    """Station codes an institution is entitled to act on right now.
 
     The single authority on "which sensors are mine": every institutional
     endpoint answers that question here (or through
     :func:`resolve_institution_station`) rather than querying contracts
     itself, so a caller-supplied station is always checked against the same
-    set.
+    set. Only valid contracts count: an expired, future, draft or cancelled
+    one grants nothing.
     """
     if institution is None:
         return set()
     return set(
-        InstitutionContract.objects.filter(institution=institution).values_list(
-            "station_code", flat=True
-        )
+        InstitutionContract.objects.filter(institution=institution)
+        .valid_now()
+        .values_list("station_code", flat=True)
     )
 
 
@@ -699,6 +754,11 @@ def resolve_institution_station(institution, requested_id=None):
     With no id — the single-sensor case, and any first load — the first
     contracted station stands in, which is what lets a one-sensor institution
     use the dashboard without ever choosing anything.
+
+    Only valid contracts are matched (see :func:`get_institution_contracts`),
+    so a station whose contract has expired, has not started or was
+    cancelled resolves to nothing: the caller answers 404, as for a station
+    that was never theirs.
 
     Returns an :class:`api.station_directory.StationRef`; its
     ``station_code`` is what the caller reads by from then on.

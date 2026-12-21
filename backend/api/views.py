@@ -2,7 +2,6 @@ import ipaddress
 import uuid
 from collections import defaultdict
 from datetime import timedelta
-from datetime import timezone as dt_timezone
 from math import asin, cos, radians, sin, sqrt
 from statistics import median, quantiles
 
@@ -31,13 +30,12 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import GenericViewSet, ModelViewSet, ReadOnlyModelViewSet
 
 from backend.client_ip import get_client_ip
-from private_data.service import station_environment
+from private_data.service import station_environment, station_pm_series
 
 from . import invitations
 from .airgradient import AirGradientError, location_id_for_station
 from .background import run_after_response
 from .aqi import classify_aqi, round_aqi
-from .exports import REPORT_TIME_ZONE
 from .models import (
     ActionLog,
     DeviceFollower,
@@ -922,58 +920,6 @@ READINGS_DEFAULT_PERIOD = "7d"
 ENVIRONMENT_SERIES_HOURS = 5 * 24
 
 
-def _hourly_pm_series(station_id, hours, now=None):
-    """The last ``hours`` hours of PM2.5 / PM10, one point per hour, oldest first.
-
-    The series is laid out on the clock, not on the rows that happen to exist:
-    every hour of the window is present, and an hour the pipeline has no
-    reading for carries ``None``. That keeps a gap visible as a gap — a chart
-    drawing only the rows it got would join the hours on either side of an
-    outage as if the air had been measured in between.
-
-    The window ends at the start of the current hour. That hour's average is
-    rarely in gold yet, so the last point is usually null; it is kept so the
-    series always ends "now" and a client never mistakes a late pipeline for a
-    shorter period.
-
-    About time: ``StationReadingsGold.date_utc`` maps the gold column
-    ``date_localtime`` (``BACKEND_STATION_READINGS_DATE_COLUMN``). Despite that
-    name, the column is a ``timestamptz`` — the instant the hour starts, as dbt
-    truncates it from the measurement time — so Django reads it as an aware
-    UTC datetime and the instants here are true instants. They are only
-    *rendered* in Paraguayan time, by the serializer. Whole-hour offsets make
-    the UTC and local hour boundaries coincide, so bucketing in UTC is exact.
-    """
-    now = now or timezone.now()
-    end = now.astimezone(dt_timezone.utc).replace(minute=0, second=0, microsecond=0)
-    start = end - timedelta(hours=hours - 1)
-
-    by_hour = {}
-    rows = (
-        StationReadingsGold.objects.filter(
-            station_id=station_id,
-            date_utc__gte=start,
-            date_utc__lt=end + timedelta(hours=1),
-        )
-        .order_by("date_utc")
-        .values_list("date_utc", "pm2_5", "pm10")
-    )
-    for moment, pm25, pm10 in rows:
-        hour = moment.astimezone(dt_timezone.utc).replace(
-            minute=0, second=0, microsecond=0
-        )
-        by_hour[hour] = (pm25, pm10)
-
-    series = []
-    for offset in range(hours):
-        hour = start + timedelta(hours=offset)
-        pm25, pm10 = by_hour.get(hour, (None, None))
-        series.append(
-            {"ts": hour.astimezone(REPORT_TIME_ZONE), "pm25": pm25, "pm10": pm10}
-        )
-    return series
-
-
 def _notification_from_alert(alert):
     """One AQI-triggered alert, as a notification.
 
@@ -1266,10 +1212,14 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
             "visible. Values are µg/m³.\n\n"
             "`ts` is the start of the hour the reading averages, in Paraguayan "
             "time with an explicit offset (`2026-11-18T00:00:00-03:00`).\n\n"
+            "Read from the private institutional data, so private sensors "
+            "have their series too.\n\n"
             "`station` is resolved like the dashboard's: one of the "
-            "institution's own contracted sensors, the first one when omitted. "
-            "A `station` outside the caller's own contracts is a 404, never "
-            "another institution's data. An unknown `period` is a 400."
+            "institution's own sensors under a valid contract (active, started "
+            "and not ended, by today's date in Paraguay), the first one when "
+            "omitted. Any other `station` is a 404, never another "
+            "institution's data. An unknown `period` is a 400. 503 when the "
+            "private data connection is not configured or cannot be read."
         ),
         parameters=[
             OpenApiParameter(
@@ -1314,11 +1264,11 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         if station is None:
             raise NotFound("This institution does not have an assigned sensor.")
 
-        payload = {
-            "station": station.id,
-            "period": period,
-            "readings": _hourly_pm_series(station.id, READINGS_PERIOD_HOURS[period]),
-        }
+        # Read from respira_private, always: the panel shows private stations
+        # too, and a station held from publication keeps its history there.
+        # `station` came from the contracts, so the code read by is ours.
+        series = station_pm_series(station, READINGS_PERIOD_HOURS[period])
+        payload = {"station": series["station"], "period": period, **series}
         return Response(InstitutionReadingsSerializer(payload).data)
 
     @extend_schema(
@@ -1345,9 +1295,9 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
             "reference ranges are applied.\n\n"
             "`ts` is in Paraguayan time with an explicit offset "
             "(`2026-11-18T00:00:00-03:00`). `station` is resolved like the "
-            "dashboard's: one of the institution's own contracted sensors, the "
-            "first one when omitted; a `station` outside the caller's own "
-            "contracts is a 404. 503 when the private data connection is not "
+            "dashboard's: one of the institution's own sensors under a valid "
+            "contract, the first one when omitted; any other `station` is a "
+            "404. 503 when the private data connection is not "
             "configured or cannot be read: clients hide these readings."
         ),
         parameters=[
@@ -1382,10 +1332,7 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         if station is None:
             raise NotFound("This institution does not have an assigned sensor.")
 
-        payload = {
-            "station": station.id,
-            **station_environment(station.id, ENVIRONMENT_SERIES_HOURS),
-        }
+        payload = station_environment(station, ENVIRONMENT_SERIES_HOURS)
         return Response(InstitutionEnvironmentSerializer(payload).data)
 
     @extend_schema(

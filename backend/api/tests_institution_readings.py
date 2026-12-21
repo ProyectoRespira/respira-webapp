@@ -7,7 +7,10 @@ contracts exactly like the dashboard — another institution's sensor is a 404.
 
 The clock is frozen per test (``django.utils.timezone.now``) so the window is
 deterministic; readings are seeded at aware UTC instants, which is what the
-gold ``date_localtime`` column (a ``timestamptz``) holds.
+``date_localtime`` column (a ``timestamptz``) holds.
+
+The series is read from respira_private, never from gold (#353): readings are
+seeded there, and a reading seeded only in gold must not show up.
 """
 
 from datetime import UTC, date, datetime, timedelta
@@ -15,7 +18,9 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APIClient
+
+from private_data.testing import PrivateDataTestCase
 
 from .models import (
     Institution,
@@ -34,7 +39,7 @@ NOW = datetime(2026, 11, 18, 15, 30, tzinfo=UTC)
 CURRENT_HOUR = datetime(2026, 11, 18, 15, 0, tzinfo=UTC)
 
 
-class InstitutionReadingsTests(APITestCase):
+class InstitutionReadingsTests(PrivateDataTestCase):
     def setUp(self):
         self.client = APIClient()
         self.url = reverse("institution-readings")
@@ -72,18 +77,16 @@ class InstitutionReadingsTests(APITestCase):
             contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 1, 1),
         )
-        StationReadingsGold.seed_for_tests(
-            station=self.foreign_station, date_utc=CURRENT_HOUR, pm2_5=99.0, pm10=99.0
-        )
+        for station in (self.station_a, self.station_b, self.foreign_station):
+            self.seed_private_station(station)
+        self.seed(self.foreign_station, CURRENT_HOUR, pm25=99.0, pm10=99.0)
 
     def get(self, **params):
         self.client.force_authenticate(self.user)
         return self.client.get(self.url, params)
 
     def seed(self, station, when, pm25=None, pm10=None):
-        return StationReadingsGold.seed_for_tests(
-            station=station, date_utc=when, pm2_5=pm25, pm10=pm10
-        )
+        return self.seed_private_reading(station.id, when, pm2_5=pm25, pm10=pm10)
 
     # --- Shape and periods -----------------------------------------------
 
@@ -168,6 +171,15 @@ class InstitutionReadingsTests(APITestCase):
         )
         self.assertEqual(readings[-4]["pm10"], 40.0)
         self.assertEqual(sum(1 for p in readings if p["pm25"] is not None), 2)
+
+    def test_gold_readings_are_not_what_the_panel_reads(self):
+        StationReadingsGold.seed_for_tests(
+            station=self.station_a, date_utc=CURRENT_HOUR, pm2_5=55.0, pm10=55.0
+        )
+
+        point = self.get(period="24h").json()["readings"][-1]
+
+        self.assertIsNone(point["pm25"])
 
     def test_a_station_without_readings_gets_a_full_series_of_nulls(self):
         readings = self.get(period="24h").json()["readings"]

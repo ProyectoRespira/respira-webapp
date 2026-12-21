@@ -149,10 +149,17 @@ class ReadHealthCheckTests(PrivateDataTestCase):
 
         self.assertEqual(result["search_path"].strip('"'), "respira_private")
         self.assertTrue(result["read_only"])
-        self.assertEqual(result["tables"], {"station_environment_readings": False})
+        self.assertEqual(
+            result["tables"],
+            {
+                "station_environment_readings": False,
+                "stations": False,
+                "station_readings_gold": False,
+            },
+        )
 
         self.seed_environment(1, HOUR, humidity=60.0)
-        self.assertEqual(check_read()["tables"], {"station_environment_readings": True})
+        self.assertTrue(check_read()["tables"]["station_environment_readings"])
 
     def test_command_passes_when_readable(self):
         out = StringIO()

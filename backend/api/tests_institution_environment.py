@@ -17,7 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from private_data.models import StationEnvironmentReadings
+from private_data.models import PrivateStation, StationEnvironmentReadings
 from private_data.routers import PRIVATE_DATA_DB
 from private_data.testing import PrivateDataTestCase
 
@@ -78,6 +78,8 @@ class InstitutionEnvironmentTests(PrivateDataTestCase):
             contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 1, 1),
         )
+        for station in (self.station_a, self.station_b, self.foreign_station):
+            self.seed_private_station(station)
         self.seed_environment(self.foreign_station.id, CURRENT_HOUR, co2=987.0)
 
     def get(self, **params):
@@ -282,12 +284,15 @@ class InstitutionEnvironmentTests(PrivateDataTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any(table in query["sql"] for query in private))
         self.assertFalse(any(table in query["sql"] for query in default))
-        # And nothing but that table on the private side: the station was
-        # resolved on default.
+        # And on the private side nothing but the station lookup and that
+        # table: which station may be read was decided on default.
+        stations = f'"{PrivateStation._meta.db_table}"'
         for query in private:
             if query["sql"].lower().startswith(("savepoint", "release", "rollback")):
                 continue
-            self.assertIn(table, query["sql"])
+            self.assertTrue(
+                table in query["sql"] or stations in query["sql"], query["sql"]
+            )
 
     def test_not_configured_is_a_503(self):
         with mock.patch("private_data.service.is_configured", return_value=False):

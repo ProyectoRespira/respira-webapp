@@ -612,11 +612,13 @@ class InstitutionMultiSensorDashboardTests(APITestCase):
         InstitutionContract.objects.create(
             institution=self.institution,
             station=self.station_b,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 1, 1),
         )
         InstitutionContract.objects.create(
             institution=self.institution,
             station=self.station_a,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 6, 1),
         )
         self.user = User.objects.create_user(
@@ -634,6 +636,7 @@ class InstitutionMultiSensorDashboardTests(APITestCase):
         InstitutionContract.objects.create(
             institution=self.other_institution,
             station=self.foreign_station,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 1, 1),
         )
 
@@ -729,7 +732,10 @@ class InstitutionMultiSensorDashboardTests(APITestCase):
             name="Respira: Solo", region=region, is_station_on=True
         )
         InstitutionContract.objects.create(
-            institution=solo, station=station, start_date=date(2026, 1, 1)
+            institution=solo,
+            station=station,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
+            start_date=date(2026, 1, 1),
         )
         user = User.objects.create_user(
             username="solo@colegio.edu.py",
@@ -787,15 +793,22 @@ class SharedSensorDashboardTests(APITestCase):
         self.city = Institution.objects.create(legal_name="Municipalidad")
 
         InstitutionContract.objects.create(
-            institution=self.school, station=self.shared, start_date=date(2026, 1, 1)
+            institution=self.school,
+            station=self.shared,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
+            start_date=date(2026, 1, 1),
         )
         InstitutionContract.objects.create(
             institution=self.school,
             station=self.school_only,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 1, 1),
         )
         InstitutionContract.objects.create(
-            institution=self.city, station=self.shared, start_date=date(2026, 6, 1)
+            institution=self.city,
+            station=self.shared,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
+            start_date=date(2026, 6, 1),
         )
 
         self.school_user = User.objects.create_user(
@@ -901,6 +914,7 @@ class InstitutionPanelAdditionsTests(APITestCase):
             InstitutionContract.objects.create(
                 institution=self.institution,
                 station=station,
+                contract_status=InstitutionContract.ContractStatus.ACTIVE,
                 start_date=date(2026, 1, 1),
             )
         self.user = User.objects.create_user(
@@ -915,7 +929,10 @@ class InstitutionPanelAdditionsTests(APITestCase):
             name="Respira: Ajena", region=region
         )
         InstitutionContract.objects.create(
-            institution=other, station=self.foreign_station, start_date=date(2026, 1, 1)
+            institution=other,
+            station=self.foreign_station,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
+            start_date=date(2026, 1, 1),
         )
         StationReadingsGold.seed_for_tests(
             station=self.foreign_station, date_utc=self.now, aqi_pm2_5=180.0

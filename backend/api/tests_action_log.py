@@ -670,6 +670,7 @@ class ActionLogMultiSensorTests(APITestCase):
             InstitutionContract.objects.create(
                 institution=self.institution,
                 station=station,
+                contract_status=InstitutionContract.ContractStatus.ACTIVE,
                 start_date=date(2026, 1, 1),
             )
 
@@ -695,6 +696,7 @@ class ActionLogMultiSensorTests(APITestCase):
         InstitutionContract.objects.create(
             institution=self.other_institution,
             station=self.foreign_station,
+            contract_status=InstitutionContract.ContractStatus.ACTIVE,
             start_date=date(2026, 1, 1),
         )
         ActionLog.objects.create(
