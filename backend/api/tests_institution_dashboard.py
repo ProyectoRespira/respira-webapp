@@ -150,11 +150,15 @@ class InstitutionDashboardTests(APITestCase):
 
     # --- Authenticated, another institution's resource ---------------------
 
-    def test_retrieve_another_institutions_detail_is_forbidden(self):
+    def test_retrieve_another_institutions_detail_is_not_found(self):
+        """404 like an id that does not exist, so the answer confirms nothing."""
         self.client.force_authenticate(self.user)
-        response = self.client.get(self._detail_url(self.other_institution.id))
+        foreign = self.client.get(self._detail_url(self.other_institution.id))
+        missing = self.client.get(self._detail_url(999_999))
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(foreign.status_code, 404)
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(foreign.json(), missing.json())
 
     def test_list_never_leaks_another_institution(self):
         self.client.force_authenticate(self.user)
