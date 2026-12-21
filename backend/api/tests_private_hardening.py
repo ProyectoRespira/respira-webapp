@@ -68,6 +68,10 @@ PRIVATE_ROUTES = {
     "institution-monthly-report": "get",
     "institution-raw-export": "get",
     "action-logs-list": "get",
+    "alert-rules-list": "get",
+    "alert-rules-detail": "get",
+    "alert-rules-pause": "post",
+    "alert-rules-resume": "post",
     "auth-activate": "post",
     "auth-token": "post",
     "admin-users-list": "get",
@@ -100,6 +104,9 @@ ROUTE_KWARGS = {
     "stations-boxplot": {"pk": 1},
     "stations-forecast": {"pk": 1},
     "admin-users-detail": {"pk": 1},
+    "alert-rules-detail": {"pk": 1},
+    "alert-rules-pause": {"pk": 1},
+    "alert-rules-resume": {"pk": 1},
     "public-station-export": {"station_id": 1},
 }
 
