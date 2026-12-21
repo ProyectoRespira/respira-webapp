@@ -24,6 +24,8 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient, APITestCase
 
+from private_data.testing import PrivateDataTestCase
+
 from .models import (
     ActionLog,
     Institution,
@@ -278,18 +280,27 @@ class MobileTokenLockoutTests(MobileTokenTestCase):
         self.assertEqual(self.login().status_code, 200)
 
 
-class MobileTokenAccessTests(MobileTokenTestCase):
-    """Where a token is accepted, and how a bad one is answered."""
+class MobileTokenAccessTests(MobileTokenTestCase, PrivateDataTestCase):
+    """Where a token is accepted, and how a bad one is answered.
+
+    With the private connection too: the readings and environment endpoints
+    read respira_private (#352, #353).
+    """
 
     INSTITUTIONAL_READS = [
         "institution-me",
         "institution-dashboard",
         "institution-readings",
+        "institution-environment",
         "institution-alerts",
         "institution-notifications",
         "institution-list",
         "action-logs-list",
     ]
+
+    def setUp(self):
+        super().setUp()
+        self.seed_private_station(self.station)
 
     def test_a_token_opens_the_institutional_reads(self):
         token = self.token_for()

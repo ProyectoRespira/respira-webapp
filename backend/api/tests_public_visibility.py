@@ -418,6 +418,9 @@ PUBLIC_ROUTES_WITHOUT_STATION_DATA = {
     "regions-detail",
     "device-installation",
     "auth-activate",
+    # The mobile token login: answers only after authenticating, and then with
+    # the caller's own institution, the same body as institution-me.
+    "auth-token",
 }
 # Institutional and staff routes: authenticated, scoped to the caller's own
 # contracts or to staff, and out of scope of the public guard (WEB 06 covers
