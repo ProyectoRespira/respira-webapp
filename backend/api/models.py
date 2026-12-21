@@ -2,7 +2,7 @@ import logging
 import os
 import uuid
 from datetime import time
-from typing import Any
+from typing import Any, ClassVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
@@ -511,6 +511,9 @@ class InstitutionContractQuerySet(StationCodeQuerySet):
         return self.valid_on(contract_today(now))
 
 
+InstitutionContractManager = models.Manager.from_queryset(InstitutionContractQuerySet)
+
+
 class InstitutionContract(StationCodeReference):
     """The leasing contract binding an :class:`Institution` to a station.
 
@@ -546,7 +549,7 @@ class InstitutionContract(StationCodeReference):
     ended, judged on today's date in Paraguay.
     """
 
-    objects = InstitutionContractQuerySet.as_manager()
+    objects: ClassVar[InstitutionContractManager] = InstitutionContractManager()
 
     class ContractStatus(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -704,9 +707,9 @@ def get_institution_contracts(
     contracts = InstitutionContract.objects.filter(institution=institution)
     if valid_only:
         contracts = contracts.valid_now()
-    contracts = attach_station_refs(contracts.order_by("pk"))
+    resolved = attach_station_refs(contracts.order_by("pk"))
     return sorted(
-        contracts,
+        resolved,
         key=lambda contract: (str(contract.station).casefold(), contract.pk),
     )
 
