@@ -596,7 +596,8 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
                 broadcast.institution_id,
             )
             return []
-        if broadcast.station not in public:
+        station = broadcast.station
+        if station is None or station not in public:
             # Logged by id: a code can name a private station, and logs travel
             # further than this database.
             logger.warning(
@@ -605,7 +606,7 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
                 broadcast.station_id,
             )
             return []
-        return [broadcast.station.station_code]
+        return [station.station_code]
     stations = public.stations(
         Stations.objects.filter(
             institution_contracts__institution=broadcast.institution
