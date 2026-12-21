@@ -27,6 +27,9 @@ import {
   type ReadingsPeriod,
   type SensorEnvironment,
   type SensorReadings,
+  type TeamInviteDraft,
+  type TeamInviteResult,
+  type TeamMember,
 } from "../data/institution";
 import { saveResponseAsFile } from "../utils/download";
 import { getBackendUrl } from "./runtime-config";
@@ -496,6 +499,60 @@ export const setAlertRuleActive = (
     }/`,
     { method: "POST" },
   );
+
+// --- Team -------------------------------------------------------------------
+
+/**
+ * The people with access to the institution's panel, ordered by email (#337).
+ *
+ * 404 reads as `unavailable`, like the other newer endpoints: a backend that
+ * predates the Team API shows the page as not available yet, not as broken.
+ */
+export const fetchTeam = (cookie?: string): Promise<TeamMember[]> =>
+  requestJson<TeamMember[]>(INSTITUTION_ENDPOINTS.team, {
+    cookie,
+    treat404AsUnavailable: true,
+  });
+
+export type TeamInviteOutcome = {
+  member: TeamInviteResult;
+  /**
+   * `true` on a 201 (a new person was invited); `false` on a 200, when the
+   * address already had access and nothing changed. Both are successes with
+   * the same body, so the status is the only way to tell them apart.
+   */
+  created: boolean;
+};
+
+/**
+ * Invites one person to the panel by email.
+ *
+ * Besides the usual codes, two statuses mean something specific here and are
+ * read from `error.status`: 409 (`email_unavailable`), the address belongs to
+ * an account the panel cannot invite — deliberately without saying whose —
+ * and 429, too many invitations in a row.
+ */
+export const inviteTeamMember = async (
+  draft: TeamInviteDraft,
+): Promise<TeamInviteOutcome> => {
+  const response = await request(INSTITUTION_ENDPOINTS.team, {
+    method: "POST",
+    body: draft,
+    treat404AsUnavailable: true,
+  });
+  try {
+    return {
+      member: (await response.json()) as TeamInviteResult,
+      created: response.status === 201,
+    };
+  } catch {
+    throw new InstitutionApiError(
+      "unexpected",
+      response.status,
+      "The server returned a response that is not valid JSON.",
+    );
+  }
+};
 
 // --- Downloads --------------------------------------------------------------
 

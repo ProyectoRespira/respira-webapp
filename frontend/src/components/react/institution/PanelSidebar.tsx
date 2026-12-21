@@ -18,6 +18,8 @@ const NAV_ICON: Record<PanelPage, string> = {
   bitacora: "M6 3h9l4 4v14H6zM9 12h7M9 16h7",
   alertas: "M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9",
   descargas: "M12 3v12M7 10l5 5 5-5M4 21h16",
+  equipo:
+    "M9 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3.13a4 4 0 0 1 0 7.75M22 21v-2a4 4 0 0 0-3-3.87",
 };
 
 /**

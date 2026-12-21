@@ -585,6 +585,69 @@ const es = {
   noSensorTitle: "Tu institución todavía no tiene sensor asignado",
   noSensorBody:
     "Cuando el equipo esté instalado, este panel se activa solo. Escribinos si tenés dudas sobre la instalación.",
+
+  // --- Equipo (#340) -------------------------------------------------------
+  // Admins only. The 409 copy never names who holds the address: the API
+  // does not say, on purpose, and the panel must not guess.
+  navTeam: "Equipo",
+  teamTitle: "Personas con acceso",
+  teamCount: "{count} personas",
+  teamCountOne: "1 persona",
+  teamIntro:
+    "Quiénes pueden entrar al panel de tu institución. Cada persona que invitás recibe un correo para crear su contraseña.",
+  teamBulkHint:
+    "¿Tenés que sumar a muchas personas a la vez? Escribinos y las cargamos desde una planilla.",
+  teamColName: "Nombre",
+  teamColEmail: "Correo",
+  teamColRole: "Rol",
+  teamColStatus: "Estado",
+  teamNoName: "Sin nombre",
+  teamYou: "Vos",
+  teamRoleAdmin: "Administrador",
+  teamRoleMember: "Miembro",
+  teamStatusActive: "Activo",
+  teamStatusInvited: "Invitación enviada",
+  teamEmptyTitle: "Todavía no hay personas con acceso",
+  teamEmptyBody: "Invitá a la primera con «Invitar persona».",
+  teamUnavailableTitle: "Esta sección todavía no está disponible",
+  teamUnavailableBody:
+    "Mientras tanto, escribinos para sumar personas al panel.",
+  teamAdminOnlyTitle: "Esta sección es solo para administradores",
+  teamAdminOnlyBody:
+    "Si alguien de tu institución necesita entrar al panel, pedíselo a un administrador.",
+  teamInviteOpen: "Invitar persona",
+  teamInviteTitle: "Invitar persona",
+  teamInviteIntro:
+    "Le enviamos un correo con un enlace para que cree su contraseña. Hasta que lo haga, figura como «Invitación enviada».",
+  teamFieldEmail: "Correo",
+  teamFieldFirstName: "Nombre",
+  teamFieldLastName: "Apellido",
+  teamFieldOptional: "(opcional)",
+  teamFieldRole: "Rol",
+  teamRoleMemberHelp:
+    "Solo lectura: ve el panel y sus datos, pero no registra acciones ni invita personas.",
+  teamRoleAdminHelp:
+    "Además de ver el panel, registra acciones en la bitácora e invita personas.",
+  teamInviteSubmit: "Enviar invitación",
+  teamInviteSubmitting: "Enviando…",
+  teamInviteCancel: "Cancelar",
+  teamInviteDone: "Cerrar",
+  teamInviteSent: "Listo: le enviamos la invitación a {email}.",
+  teamInviteSentNoEmail:
+    "Le dimos acceso a {email}, pero no pudimos enviar el correo. Pedile que entre a la página de ingreso y use «¿Sos nuevo en la plataforma?» para recibir el enlace.",
+  teamInviteAlreadyMember:
+    "{email} ya tiene acceso a este panel. No cambiamos nada ni enviamos otro correo.",
+  teamInviteUnavailable:
+    "No podemos invitar este correo desde el panel. Si esta persona necesita acceso, escribinos.",
+  teamInviteEmailRequired: "Escribí el correo de la persona.",
+  teamInviteEmailInvalid: "Ese correo no parece válido. Revisalo.",
+  teamInviteNameTooLong:
+    "El nombre y el apellido pueden tener hasta {max} caracteres cada uno.",
+  teamInviteThrottled:
+    "Enviaste muchas invitaciones seguidas. Esperá un rato y volvé a intentar.",
+  teamInviteForbidden: "Solo un administrador puede invitar personas.",
+  teamInviteError:
+    "No pudimos enviar la invitación. Intentá de nuevo en unos segundos.",
 } as const;
 
 export type InstitutionCopyKey = keyof typeof es;
@@ -1097,6 +1160,67 @@ const en: Translation = {
   noSensorTitle: "Your institution doesn't have a sensor assigned yet",
   noSensorBody:
     "Once the equipment is installed, this panel activates on its own. Write to us if you have questions about the installation.",
+
+  // --- Equipo (#340) -------------------------------------------------------
+  navTeam: "Team",
+  teamTitle: "People with access",
+  teamCount: "{count} people",
+  teamCountOne: "1 person",
+  teamIntro:
+    "Who can sign in to your institution's panel. Everyone you invite gets an email to create their password.",
+  teamBulkHint:
+    "Need to add a lot of people at once? Write to us and we'll load them from a spreadsheet.",
+  teamColName: "Name",
+  teamColEmail: "Email",
+  teamColRole: "Role",
+  teamColStatus: "Status",
+  teamNoName: "No name",
+  teamYou: "You",
+  teamRoleAdmin: "Administrator",
+  teamRoleMember: "Member",
+  teamStatusActive: "Active",
+  teamStatusInvited: "Invitation sent",
+  teamEmptyTitle: "Nobody has access yet",
+  teamEmptyBody: "Invite the first person with “Invite person”.",
+  teamUnavailableTitle: "This section isn't available yet",
+  teamUnavailableBody:
+    "In the meantime, write to us to add people to the panel.",
+  teamAdminOnlyTitle: "This section is for administrators only",
+  teamAdminOnlyBody:
+    "If someone at your institution needs access to the panel, ask an administrator.",
+  teamInviteOpen: "Invite person",
+  teamInviteTitle: "Invite person",
+  teamInviteIntro:
+    "We'll email them a link to create their password. Until they do, they show as “Invitation sent”.",
+  teamFieldEmail: "Email",
+  teamFieldFirstName: "First name",
+  teamFieldLastName: "Last name",
+  teamFieldOptional: "(optional)",
+  teamFieldRole: "Role",
+  teamRoleMemberHelp:
+    "Read-only: sees the panel and its data, but can't log actions or invite people.",
+  teamRoleAdminHelp:
+    "Besides seeing the panel, records actions in the logbook and invites people.",
+  teamInviteSubmit: "Send invitation",
+  teamInviteSubmitting: "Sending…",
+  teamInviteCancel: "Cancel",
+  teamInviteDone: "Close",
+  teamInviteSent: "Done: we sent the invitation to {email}.",
+  teamInviteSentNoEmail:
+    "We gave {email} access, but couldn't send the email. Ask them to go to the sign-in page and use “New to the platform?” to get the link.",
+  teamInviteAlreadyMember:
+    "{email} already has access to this panel. Nothing changed and no email was sent.",
+  teamInviteUnavailable:
+    "This email can't be invited from the panel. If this person needs access, write to us.",
+  teamInviteEmailRequired: "Enter the person's email.",
+  teamInviteEmailInvalid: "That email doesn't look valid. Please check it.",
+  teamInviteNameTooLong:
+    "First and last name can be up to {max} characters each.",
+  teamInviteThrottled:
+    "You sent a lot of invitations in a row. Wait a while and try again.",
+  teamInviteForbidden: "Only an administrator can invite people.",
+  teamInviteError:
+    "We couldn't send the invitation. Try again in a few seconds.",
 };
 
 const pt: Translation = {
@@ -1609,6 +1733,67 @@ const pt: Translation = {
   noSensorTitle: "Sua instituição ainda não tem sensor atribuído",
   noSensorBody:
     "Quando o equipamento estiver instalado, este painel se ativa sozinho. Escreva para nós se tiver dúvidas sobre a instalação.",
+
+  // --- Equipo (#340) -------------------------------------------------------
+  navTeam: "Equipe",
+  teamTitle: "Pessoas com acesso",
+  teamCount: "{count} pessoas",
+  teamCountOne: "1 pessoa",
+  teamIntro:
+    "Quem pode entrar no painel da sua instituição. Cada pessoa que você convida recebe um e-mail para criar a senha.",
+  teamBulkHint:
+    "Precisa adicionar muitas pessoas de uma vez? Escreva para nós e carregamos a partir de uma planilha.",
+  teamColName: "Nome",
+  teamColEmail: "E-mail",
+  teamColRole: "Função",
+  teamColStatus: "Status",
+  teamNoName: "Sem nome",
+  teamYou: "Você",
+  teamRoleAdmin: "Administrador",
+  teamRoleMember: "Membro",
+  teamStatusActive: "Ativo",
+  teamStatusInvited: "Convite enviado",
+  teamEmptyTitle: "Ainda não há pessoas com acesso",
+  teamEmptyBody: "Convide a primeira com «Convidar pessoa».",
+  teamUnavailableTitle: "Esta seção ainda não está disponível",
+  teamUnavailableBody:
+    "Enquanto isso, escreva para nós para adicionar pessoas ao painel.",
+  teamAdminOnlyTitle: "Esta seção é só para administradores",
+  teamAdminOnlyBody:
+    "Se alguém da sua instituição precisa entrar no painel, peça a um administrador.",
+  teamInviteOpen: "Convidar pessoa",
+  teamInviteTitle: "Convidar pessoa",
+  teamInviteIntro:
+    "Enviamos um e-mail com um link para a pessoa criar a senha. Até lá, ela aparece como «Convite enviado».",
+  teamFieldEmail: "E-mail",
+  teamFieldFirstName: "Nome",
+  teamFieldLastName: "Sobrenome",
+  teamFieldOptional: "(opcional)",
+  teamFieldRole: "Função",
+  teamRoleMemberHelp:
+    "Somente leitura: vê o painel e os dados, mas não registra ações nem convida pessoas.",
+  teamRoleAdminHelp:
+    "Além de ver o painel, anota ações no registro e convida pessoas.",
+  teamInviteSubmit: "Enviar convite",
+  teamInviteSubmitting: "Enviando…",
+  teamInviteCancel: "Cancelar",
+  teamInviteDone: "Fechar",
+  teamInviteSent: "Pronto: enviamos o convite para {email}.",
+  teamInviteSentNoEmail:
+    "Demos acesso a {email}, mas não conseguimos enviar o e-mail. Peça para a pessoa entrar na página de acesso e usar «É novo na plataforma?» para receber o link.",
+  teamInviteAlreadyMember:
+    "{email} já tem acesso a este painel. Nada mudou e nenhum e-mail foi enviado.",
+  teamInviteUnavailable:
+    "Não é possível convidar este e-mail pelo painel. Se esta pessoa precisa de acesso, escreva para nós.",
+  teamInviteEmailRequired: "Digite o e-mail da pessoa.",
+  teamInviteEmailInvalid: "Esse e-mail não parece válido. Confira.",
+  teamInviteNameTooLong:
+    "O nome e o sobrenome podem ter até {max} caracteres cada.",
+  teamInviteThrottled:
+    "Você enviou muitos convites seguidos. Espere um pouco e tente de novo.",
+  teamInviteForbidden: "Só um administrador pode convidar pessoas.",
+  teamInviteError:
+    "Não conseguimos enviar o convite. Tente de novo em alguns segundos.",
 };
 
 export const institution = { es, en, pt } as const;

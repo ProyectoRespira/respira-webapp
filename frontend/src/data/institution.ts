@@ -58,6 +58,10 @@ export const INSTITUTION_ENDPOINTS = {
   // `{id}/pause/` / `{id}/resume/`. Top-level like `actionLogs`. Members read;
   // only admins write, and the backend answers a member's write with 403.
   alertRules: "/alert-rules/",
+
+  // Who has access to the panel, and inviting one more person (#337). GET
+  // lists, POST invites; only an admin may POST.
+  team: "/institution/team/",
 } as const;
 
 // --- Institution ------------------------------------------------------------
@@ -466,6 +470,46 @@ export type InstitutionNotification = {
   /** The `InstitutionAlert` behind it, so it can be tied to an action's alert. */
   alert: number | null;
 };
+
+// --- Team -------------------------------------------------------------------
+
+/** `invited` until the person chooses a password through the invitation link. */
+export type TeamMemberStatus = "active" | "invited";
+
+/** One person with access to the institution's panel (`TeamMemberSerializer`). */
+export type TeamMember = {
+  /** The account's UUID. */
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  /** "" when neither name is set, which is common for an invited person. */
+  full_name: string;
+  role: InstitutionRole;
+  status: TeamMemberStatus;
+  date_joined: string;
+};
+
+/** What an invite answers with: the person, and whether the email went out. */
+export type TeamInviteResult = TeamMember & {
+  /**
+   * `false` when the person already had access (nothing is sent) or when the
+   * email could not be delivered; the account exists either way.
+   */
+  invitation_sent: boolean;
+};
+
+/** What the client sends to invite someone. Only the email is required. */
+export type TeamInviteDraft = {
+  email: string;
+  first_name: string;
+  last_name: string;
+  role: InstitutionRole;
+};
+
+/** The `User` columns' limits, which the invite serializer checks too. */
+export const TEAM_EMAIL_MAX_LENGTH = 254;
+export const TEAM_NAME_MAX_LENGTH = 150;
 
 export type Paginated<T> = {
   count: number;
