@@ -24,6 +24,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from .control_fixtures import publish_for_tests
 from .models import (
     DeviceFollower,
     DeviceInstallation,
@@ -187,6 +188,8 @@ class DeviceFollowerAPITests(APITestCase):
         self.other_station = Stations.seed_for_tests(
             name="Respira: San Lorenzo", region=self.region, station_code="RSP-002"
         )
+        # Only a public station can be followed (see tests_public_visibility).
+        publish_for_tests(self.station, self.other_station)
         self.url = reverse("device-followers")
         self.installation_url = reverse("device-installation")
 
@@ -363,6 +366,7 @@ class DeviceFollowerAPITests(APITestCase):
                 region=self.region,
                 station_code=f"CAP-{index:03d}",
             )
+            publish_for_tests(station)
             self.assertEqual(self._follow(station).status_code, status.HTTP_201_CREATED)
 
         response = self._follow(self.station)
@@ -393,6 +397,7 @@ class DeviceFollowerAPITests(APITestCase):
                 region=self.region,
                 station_code=f"CAP-{index:03d}",
             )
+            publish_for_tests(station)
             stations.append(station)
             self._follow(station)
 
@@ -452,7 +457,11 @@ class DeviceFollowerAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
 
-    def test_listing_returns_the_current_station_id_after_renumbering(self):
+    def test_listing_does_not_trust_a_renumbered_gold_row(self):
+        # Station ids now come from the registry and do not move. A gold row
+        # carrying the followed code under another id disagrees with it, so
+        # it is not taken to be the station that was published: the follow
+        # reads as gone rather than pointing the app at an unverified id.
         self._follow(self.station)
         original_id = self.station.id
         self.station.delete_for_tests()
@@ -463,7 +472,8 @@ class DeviceFollowerAPITests(APITestCase):
         response = self.client.get(self.url, headers=self._header())
 
         self.assertNotEqual(renumbered.id, original_id)
-        self.assertEqual(response.data[0]["station"], renumbered.id)
+        self.assertIsNone(response.data[0]["station"])
+        self.assertEqual(response.data[0]["station_code"], "RSP-001")
 
     def test_listing_reports_a_station_that_no_longer_exists_as_null(self):
         self._follow(self.station)
