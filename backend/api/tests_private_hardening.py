@@ -58,6 +58,7 @@ PRIVATE_ROUTES = {
     "institution-readings": "get",
     "institution-environment": "get",
     "institution-stations": "get",
+    "institution-team": "get",
     "institution-alerts": "get",
     "institution-notifications": "get",
     "institution-login": "post",
