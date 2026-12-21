@@ -23,6 +23,7 @@ import {
   type InstitutionNotification,
   type Paginated,
   type ReadingsPeriod,
+  type SensorEnvironment,
   type SensorReadings,
 } from "../data/institution";
 import { saveResponseAsFile } from "../utils/download";
@@ -417,6 +418,22 @@ export const fetchReadings = (
 ): Promise<SensorReadings> =>
   requestJson<SensorReadings>(
     withStation(`${INSTITUTION_ENDPOINTS.readings}?period=${period}`, station),
+    { cookie, treat404AsUnavailable: true },
+  );
+
+/**
+ * CO2, VOC, NOx, temperature and humidity for one sensor (#330).
+ *
+ * 404 reads as `unavailable`, like `fetchReadings`. A 503 (the backend has no
+ * private data connection) arrives as `unexpected` with `status` 503; the
+ * caller treats it as unavailable too.
+ */
+export const fetchEnvironment = (
+  station: number,
+  cookie?: string,
+): Promise<SensorEnvironment> =>
+  requestJson<SensorEnvironment>(
+    withStation(INSTITUTION_ENDPOINTS.environment, station),
     { cookie, treat404AsUnavailable: true },
   );
 

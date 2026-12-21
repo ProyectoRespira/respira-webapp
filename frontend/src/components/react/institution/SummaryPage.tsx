@@ -32,6 +32,7 @@ import {
   particleLevel,
   type Particle,
 } from "../../../utils/institution-readings";
+import { EnvironmentCard } from "./EnvironmentCard";
 import type { PanelPage } from "./panel-pages";
 import { PanelCard, PanelNotice, PanelTitle } from "./panel-ui";
 import { Skeleton } from "./ui";
@@ -50,7 +51,8 @@ const BAND_LABELS = [0, 1, 2, 3, 4, 5].map(
 
 /**
  * Resumen (#338, #329): the reading of the day and how particles compare with
- * the MADES limits, the week at a glance, and the latest alert and action.
+ * the MADES limits, the sensor's environment (#330, AirGradient sensors only),
+ * the week at a glance, and the latest alert and action.
  *
  * Every particle block reads the same week of hourly readings. While that
  * endpoint is not deployed they hide, and the AQI block takes the full width,
@@ -121,6 +123,8 @@ export function SummaryPage({
           </div>
         )}
       </section>
+
+      <EnvironmentCard stationId={stationId} lang={lang} />
 
       <div className="flex flex-wrap items-start gap-5">
         {!particlesHidden && (

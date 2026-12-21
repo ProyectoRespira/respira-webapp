@@ -367,6 +367,31 @@ const es = {
   latestActionNone: "Sin acciones registradas",
   latestActionNoneBody: "Cuando registren una acción, aparece acá.",
 
+  // Ambiente (#330). Neutral on purpose: the reference ranges for these
+  // measures are not decided, so nothing here says whether a value is good.
+  environmentTitle: "Ambiente",
+  environmentSubtitle:
+    "Lo que mide el sensor además de las partículas, en la última hora con datos.",
+  environmentUpdated: "Actualizado {stamp}",
+  environmentCo2: "CO2",
+  environmentCo2Meaning:
+    "Dióxido de carbono. Sube cuando el aire de un lugar se renueva poco, por ejemplo con mucha gente en un espacio cerrado.",
+  environmentVoc: "VOC",
+  environmentVocMeaning:
+    "Gases que desprenden pinturas, solventes, productos de limpieza y combustibles.",
+  environmentNox: "NOx",
+  environmentNoxMeaning:
+    "Gases que salen sobre todo de motores, generadores y quemas.",
+  environmentIndexUnit: "índice",
+  environmentIndexNote:
+    "Índice: 100 = el promedio del propio sensor en las últimas 24 h; no es una concentración.",
+  environmentTemperature: "Temperatura",
+  environmentTemperatureMeaning: "Temperatura del aire donde está el sensor.",
+  environmentHumidity: "Humedad",
+  environmentHumidityMeaning:
+    "Humedad relativa: cuánto vapor de agua tiene el aire.",
+  environmentNoValue: "Sin dato en esa hora",
+
   measureTabs: "Medida",
   measureNow: "{measure} ahora",
   measureTodo: "Qué hacer ahora",
@@ -800,6 +825,29 @@ const en: Translation = {
   latestActionNone: "No logged actions",
   latestActionNoneBody: "Once you log an action, it shows up here.",
 
+  environmentTitle: "Environment",
+  environmentSubtitle:
+    "What the sensor measures besides particles, in the latest hour with data.",
+  environmentUpdated: "Updated {stamp}",
+  environmentCo2: "CO2",
+  environmentCo2Meaning:
+    "Carbon dioxide. It rises when a place gets little fresh air, for example a closed room with many people.",
+  environmentVoc: "VOC",
+  environmentVocMeaning:
+    "Gases given off by paints, solvents, cleaning products and fuels.",
+  environmentNox: "NOx",
+  environmentNoxMeaning:
+    "Gases that come mostly from engines, generators and burning.",
+  environmentIndexUnit: "index",
+  environmentIndexNote:
+    "Index: 100 = this sensor's own average over the last 24 h; it is not a concentration.",
+  environmentTemperature: "Temperature",
+  environmentTemperatureMeaning: "Air temperature where the sensor is.",
+  environmentHumidity: "Humidity",
+  environmentHumidityMeaning:
+    "Relative humidity: how much water vapour the air holds.",
+  environmentNoValue: "No reading that hour",
+
   measureTabs: "Measure",
   measureNow: "{measure} now",
   measureTodo: "What to do now",
@@ -1224,6 +1272,29 @@ const pt: Translation = {
   latestAction: "Ação registrada",
   latestActionNone: "Sem ações registradas",
   latestActionNoneBody: "Quando registrarem uma ação, ela aparece aqui.",
+
+  environmentTitle: "Ambiente",
+  environmentSubtitle:
+    "O que o sensor mede além das partículas, na última hora com dados.",
+  environmentUpdated: "Atualizado {stamp}",
+  environmentCo2: "CO2",
+  environmentCo2Meaning:
+    "Dióxido de carbono. Sobe quando o ar de um lugar se renova pouco, por exemplo numa sala fechada com muita gente.",
+  environmentVoc: "VOC",
+  environmentVocMeaning:
+    "Gases liberados por tintas, solventes, produtos de limpeza e combustíveis.",
+  environmentNox: "NOx",
+  environmentNoxMeaning:
+    "Gases que vêm principalmente de motores, geradores e queimadas.",
+  environmentIndexUnit: "índice",
+  environmentIndexNote:
+    "Índice: 100 = a média do próprio sensor nas últimas 24 h; não é uma concentração.",
+  environmentTemperature: "Temperatura",
+  environmentTemperatureMeaning: "Temperatura do ar onde está o sensor.",
+  environmentHumidity: "Umidade",
+  environmentHumidityMeaning:
+    "Umidade relativa: quanto vapor de água o ar tem.",
+  environmentNoValue: "Sem dado nessa hora",
 
   measureTabs: "Medida",
   measureNow: "{measure} agora",
