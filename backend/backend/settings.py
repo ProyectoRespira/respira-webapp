@@ -230,6 +230,8 @@ PRIVATE_RESPONSE_PATH_PREFIXES = [
     # notifications, environment, reports and exports.
     "/api/institution/",
     "/api/action-logs/",
+    # The panel's alert rules: thresholds, wording and follower counts.
+    "/api/alert-rules/",
     # Account activation, and the mobile token login when it lands next to it.
     "/api/auth/",
     # Platform user management: names, emails and roles.
