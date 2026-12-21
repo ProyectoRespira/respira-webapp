@@ -30,7 +30,9 @@ FORBIDDEN = OpenApiResponse(
     description=(
         "No session, or the account is not linked to an institution. "
         "Session authentication answers 403 rather than 401 when there is no "
-        "session."
+        "session. The endpoints that also take the mobile app's token answer "
+        "401 instead, but only to a request that sent `Authorization: Token` "
+        "with an unknown, revoked or expired token."
     ),
     examples=[
         OpenApiExample(
@@ -68,8 +70,9 @@ FORBIDDEN_ADMIN_ONLY = OpenApiResponse(
 NO_SENSOR = OpenApiResponse(
     ErrorDetailSerializer,
     description=(
-        "The institution has no contracted sensor, or `station` is not one "
-        "of the caller's own contracted sensors."
+        "The institution has no sensor under a valid contract (active, "
+        "started and not ended, by today's date in Paraguay), or `station` is "
+        "not one of those sensors."
     ),
     examples=[
         OpenApiExample(

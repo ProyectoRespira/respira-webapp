@@ -1279,13 +1279,16 @@ INSTITUTION_EXAMPLE = {
     retrieve=extend_schema(
         summary="Retrieve the caller's institution by id",
         description=(
-            "Same payload as `me`. Another institution's id is a 403, never its data."
+            "Same payload as `me`. Another institution's id is a 404, the same "
+            "answer as an id that does not exist, so it never confirms that "
+            "the record is there."
         ),
         responses={
             200: InstitutionSerializer,
             403: FORBIDDEN,
             404: OpenApiResponse(
-                ErrorDetailSerializer, description="No institution with that id."
+                ErrorDetailSerializer,
+                description="Another institution's id, or no institution with it.",
             ),
         },
     ),
@@ -1881,8 +1884,8 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             "message. Valid credentials for an account with no institution "
             "linked (e.g. backoffice staff) are a 403 and start no session. "
             "Repeated failures lock the email + client IP pair out "
-            "(django-axes): until the cool-off ends even the right password "
-            "gets the same 400."
+            "(django-axes): until the cool-off ends every attempt, the right "
+            "password included, is a 429."
         ),
         request=InstitutionLoginSerializer,
         responses={
@@ -1901,6 +1904,13 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             403: OpenApiResponse(
                 ErrorDetailSerializer,
                 description="The account has no institutional dashboard.",
+            ),
+            429: OpenApiResponse(
+                ErrorDetailSerializer,
+                description=(
+                    "Locked out after repeated failures (django-axes); wait "
+                    "for the cool-off."
+                ),
             ),
         },
     )
