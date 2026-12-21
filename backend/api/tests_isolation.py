@@ -25,15 +25,13 @@ access (anonymous, superuser, member, admin, another institution, a shared
 contract), the environment endpoint, contract validity and the push senders.
 
 Contract validity (expired, cancelled, draft, not started, ended) and reading
-a private station after gold has dropped it belong to WEB 06 (#353), which is
-not implemented yet. Those tests are written against the issue and marked with
-:func:`until_web06`. To switch them on, make that decorator return the test
-unchanged, or delete it.
+a private station after gold has dropped it are WEB 06 (#353): the panel
+authorises by valid contract on ``default`` and reads respira_private, so the
+world below seeds respira_private as respira-data would build it.
 """
 
 import uuid
 from datetime import timedelta
-from unittest import expectedFailure
 from unittest.mock import patch
 
 from django.conf import settings
@@ -107,19 +105,6 @@ POLICY_DOWN = patch(
     "api.public_visibility.EffectiveStationPolicy.objects.filter",
     side_effect=OperationalError("connection refused"),
 )
-
-
-def until_web06(test):
-    """Pending until WEB 06 (#353): contracts that are not valid grant nothing.
-
-    The tests are written against the issue: a contract grants access only if
-    it is ``active``, ``start_date <= today`` and ``end_date`` is empty or not
-    past; anything else is a 404, like a station that is not the caller's. They
-    fail today and are expected to. When WEB 06 lands they pass, and an
-    unexpected success fails the run: return ``test`` here instead (or drop
-    the decorator) to switch them on.
-    """
-    return expectedFailure(test)
 
 
 # --- the world ------------------------------------------------------------------
@@ -283,6 +268,18 @@ class _IsolationWorld(PrivateDataTestCase):
             email="root@example.com", password=PASSWORD
         )
 
+        # respira_private as respira-data builds it: every station gold has,
+        # with its readings; the panel reads these, not gold (WEB 06).
+        for kind, (_code, _offset, aqi, _value) in STATION_SPECS.items():
+            cls.seed_private_station(s[kind])
+            for hours_ago in (1, 2, 3):
+                cls.seed_private_reading(
+                    s[kind].id,
+                    NOW - timedelta(hours=hours_ago),
+                    aqi_pm2_5=aqi + hours_ago,
+                    pm2_5=aqi / 4,
+                    pm10=aqi / 2,
+                )
         for kind, co2 in CO2.items():
             cls.seed_environment(s[kind].id, NOW - timedelta(hours=1), co2=co2)
 
@@ -943,11 +940,10 @@ class InstitutionalAccessTests(_InstitutionalTestCase):
     def test_recording_an_action_on_a_foreign_station_answers_like_a_missing_one(
         self,
     ):
-        # LEAK (reported, not fixed here). ActionLogSerializer.validate_station
-        # says "not assigned to your institution" for a station that exists and
-        # DRF says 'Invalid pk "…" - object does not exist.' for one that does
-        # not, so any institution admin can tell which ids are real stations,
-        # private ones included.
+        # The station id is resolved only through the caller's own contracts
+        # (ActionLogSerializer.validate_station), so a station that exists and
+        # one that does not get the same 400: an institution admin cannot use
+        # the action log to tell which ids are real stations.
         client = self.as_user(self.a_admin)
 
         def record(station_id):
@@ -966,9 +962,9 @@ class InstitutionalAccessTests(_InstitutionalTestCase):
         )
 
     def test_another_institution_is_refused_and_named_nowhere(self):
-        # By design the detail route answers 403, not 404, for an institution
-        # that exists (see tests_institution_dashboard); it must still reveal
-        # nothing about it.
+        # The detail route answered 403 for an institution that exists; WEB 08
+        # (#355) makes it the same 404 as a missing id. Either way it must
+        # reveal nothing about it.
         response = self.as_user(self.a_admin).get(
             reverse("institution-detail", args=[self.institution_b.pk])
         )
@@ -1000,7 +996,7 @@ class ContractValidityTests(_InstitutionalTestCase):
 
     Each case changes A's contract on ``private`` and asks for that station:
     every one-station route must answer 404, and the dashboard must no longer
-    offer it. The cases that should still grant access pass today.
+    offer it.
     """
 
     def set_contract(self, **fields):
@@ -1022,32 +1018,26 @@ class ContractValidityTests(_InstitutionalTestCase):
         self.set_contract(end_date=TODAY + timedelta(days=30))
         self.assertReadable(self.a_admin, self.s["private"])
 
-    @until_web06
     def test_an_expired_contract_is_a_404(self):
         self.set_contract(contract_status=InstitutionContract.ContractStatus.EXPIRED)
         self.assertRevoked()
 
-    @until_web06
     def test_a_cancelled_contract_is_a_404(self):
         self.set_contract(contract_status=InstitutionContract.ContractStatus.CANCELLED)
         self.assertRevoked()
 
-    @until_web06
     def test_a_draft_contract_is_a_404(self):
         self.set_contract(contract_status=InstitutionContract.ContractStatus.DRAFT)
         self.assertRevoked()
 
-    @until_web06
     def test_a_contract_that_has_not_started_is_a_404(self):
         self.set_contract(start_date=TODAY + timedelta(days=2))
         self.assertRevoked()
 
-    @until_web06
     def test_an_active_contract_past_its_end_date_is_a_404(self):
         self.set_contract(end_date=TODAY - timedelta(days=2))
         self.assertRevoked()
 
-    @until_web06
     def test_an_invalid_contract_is_never_the_default_sensor(self):
         # Only invalid contracts left: nothing to fall back on.
         for kind in ("private", "public_respira", "shared"):
@@ -1057,7 +1047,6 @@ class ContractValidityTests(_InstitutionalTestCase):
         response = self.as_user(self.a_admin).get(reverse("institution-dashboard"))
         self.assertEqual(response.status_code, 404)
 
-    @until_web06
     def test_a_shared_sensor_stays_with_the_institution_whose_contract_is_valid(self):
         contract = self.contracts[(self.institution_b.pk, "shared")]
         contract.contract_status = InstitutionContract.ContractStatus.CANCELLED
@@ -1065,12 +1054,9 @@ class ContractValidityTests(_InstitutionalTestCase):
         self.assertReadable(self.a_admin, self.s["shared"])
         self.assertNotFound(self.b_admin, self.s["shared"].id)
 
-    @until_web06
     def test_a_private_station_is_still_served_after_gold_drops_it(self):
         # WEB 06 resolves authorised codes on `default` and reads private, so
-        # the panel must not depend on the station's gold row. Today it joins
-        # gold and loses the station. Seeding respira_private.stations may be
-        # needed here once WEB 06 reads it.
+        # the panel does not depend on the station's gold row.
         station = self.s["private"]
         reconcile_out_of_gold(station)
         response = self.as_user(self.a_admin).get(
