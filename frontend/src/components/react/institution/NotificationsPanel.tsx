@@ -12,7 +12,7 @@ import {
   formatShortDate,
   formatTime,
 } from "../../../utils/institution-format";
-import { aqiBand } from "../../../utils/institution-readings";
+import { AQI_SCALE, aqiBand } from "../../../utils/institution-readings";
 import { INSTITUTION_LOGIN_PATH } from "../../../utils/institution-session";
 import { PanelButton, PanelCard, PanelNotice, PanelTitle } from "./panel-ui";
 import { Skeleton } from "./ui";
@@ -198,8 +198,7 @@ export function NotificationsPanel({
 
 // --- Row --------------------------------------------------------------------
 
-/** The rail colour of a notification: its AQI band, or blue for news. */
-const RAIL = ["#6FCF6A", "#F3D34A", "#F59A3C", "#E5484D", "#9B4DB3", "#7A1F2B"];
+/** A notification's rail is its AQI band (`AQI_SCALE`), or blue for news. */
 const GENERAL_RAIL = "#7FB2E5";
 
 function NotificationRow({
@@ -215,7 +214,7 @@ function NotificationRow({
   // read severity down a long list, and tinting whole rows would make the body
   // harder to read. The type is also written out, so colour never carries the
   // meaning alone.
-  const rail = band != null ? RAIL[band] : GENERAL_RAIL;
+  const rail = band != null ? AQI_SCALE[band] : GENERAL_RAIL;
 
   const meta = [
     `${formatShortDate(item.sent_at)} · ${formatTime(item.sent_at)}`,

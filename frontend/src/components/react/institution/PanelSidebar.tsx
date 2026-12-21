@@ -9,6 +9,7 @@ import {
   aqiInk,
   AQI_SCALE,
 } from "../../../utils/institution-readings";
+import RespiraLogo from "../../../assets/logo.svg?react";
 import { LogoutButton } from "./LogoutButton";
 import { PAGE_TITLE, type PanelPage } from "./panel-pages";
 
@@ -73,29 +74,9 @@ export function PanelSidebar({
           href="/institucion/dashboard"
           className="flex items-center gap-2.5 rounded px-1.5 text-[#1B1B1A] no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1B1B1A]"
         >
-          <svg
-            width="30"
-            height="30"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3 8h11a3 3 0 1 0-3-3" />
-            <path d="M3 12h15a3 3 0 1 1-3 3" />
-            <path d="M3 16h7" />
-          </svg>
-          <span className="flex flex-col">
-            <span className="text-[10px] font-bold tracking-[0.4px]">
-              Proyecto
-            </span>
-            <span className="font-serif text-[19px] font-black leading-none">
-              respira
-            </span>
-          </span>
+          {/* The same mark as the public site's top bar and the login screen. */}
+          <RespiraLogo aria-hidden="true" className="h-12 w-[124px] shrink-0" />
+          <span className="sr-only">Respira</span>
         </a>
 
         <div className="flex min-w-0 flex-col items-end gap-1 px-1.5 lg:items-start">

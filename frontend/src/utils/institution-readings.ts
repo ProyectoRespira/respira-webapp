@@ -8,6 +8,7 @@
 
 import type { Lang } from "../i18n/config";
 import type { SensorReading } from "../data/institution";
+import { AQI_SCALE_COLORS } from "../data/constants";
 import { getAQIIndex, isValidAqi } from "../utils";
 
 export type Particle = "pm25" | "pm10";
@@ -16,21 +17,15 @@ export const PARTICLES: Particle[] = ["pm25", "pm10"];
 
 // --- Colours ----------------------------------------------------------------
 
-/** The six AQI bands, as the panel draws them (Dirección 4). */
-export const AQI_SCALE = [
-  "#B1F2A8",
-  "#F6E66B",
-  "#F6A55A",
-  "#E84A4A",
-  "#9B4DB3",
-  "#7A1F2B",
-] as const;
+/** The six AQI bands: the public site's scale (see `AQI_SCALE_COLORS`). */
+export const AQI_SCALE = AQI_SCALE_COLORS;
 
 /**
- * Level colours for charts: good, moderate, unhealthy for sensitive groups,
- * unhealthy. Stronger than the AQI band fills so a thin bar still reads.
+ * Level colours for particle charts: good, moderate, unhealthy for sensitive
+ * groups, unhealthy. The first four bands of the same scale, so a bar means
+ * what the AQI card means.
  */
-export const LEVEL_COLORS = ["#6FCF6A", "#F3D34A", "#F59A3C", "#E5484D"];
+export const LEVEL_COLORS = AQI_SCALE.slice(0, 4);
 
 /** A light wash of each level colour, for surfaces that carry text. */
 export const LEVEL_TINTS = ["#E3F8DF", "#FCF3CC", "#FDE6D1", "#FBDADB"];
