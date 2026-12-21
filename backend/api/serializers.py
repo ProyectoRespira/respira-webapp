@@ -704,26 +704,6 @@ class InstitutionAlertSerializer(serializers.ModelSerializer):
         return obj.resolved_at is not None
 
 
-class _ContractedStationField(serializers.PrimaryKeyRelatedField):
-    """A station id, resolved only among the caller's own contracted sensors.
-
-    The queryset is narrowed *before* the id is looked up, so a station that
-    exists but belongs to another institution fails exactly like one that does
-    not exist at all: the posted id is a filter over the caller's contracts,
-    never a lookup across the platform. With shared sensors there is no longer
-    a unique index keeping institutions apart, so this is what does.
-    """
-
-    default_error_messages = {
-        **serializers.PrimaryKeyRelatedField.default_error_messages,
-        "does_not_exist": "This station is not assigned to your institution.",
-    }
-
-    def get_queryset(self):
-        institution = self.parent._institution()
-        return Stations.objects.filter(pk__in=get_institution_station_ids(institution))
-
-
 class InstitutionAlertRuleSerializer(serializers.ModelSerializer):
     """An institution's own alert rule, as the panel lists and creates it.
 
@@ -754,7 +734,13 @@ class InstitutionAlertRuleSerializer(serializers.ModelSerializer):
     THRESHOLD_MIN = 1
     THRESHOLD_MAX = 499
 
-    station = _ContractedStationField(queryset=Stations.objects.none())
+    # The station's id in, its id out, like ``ActionLogSerializer``: the id is
+    # resolved only among the caller's own contracted sensors
+    # (``validate_station``) and the rule stores that contract's code. A
+    # station that exists but belongs to another institution fails exactly
+    # like one that does not exist at all. With shared sensors there is no
+    # unique index keeping institutions apart, so this is what does.
+    station = serializers.IntegerField(source="station_id")
     station_name = serializers.CharField(source="station.name", read_only=True)
     threshold = serializers.IntegerField(
         min_value=THRESHOLD_MIN,
@@ -825,6 +811,15 @@ class InstitutionAlertRuleSerializer(serializers.ModelSerializer):
         # idle, which is what the defaults below report.
         return getattr(obj, "state", None)
 
+    def validate_station(self, value):
+        """Resolve the posted id among the caller's contracted sensors only."""
+        station = resolve_institution_station(self._institution(), value)
+        if station is None:
+            raise serializers.ValidationError(
+                "This station is not assigned to your institution."
+            )
+        return station
+
     @extend_schema_field(OpenApiTypes.BOOL)
     def get_is_firing(self, obj) -> bool:
         state = self._state(obj)
@@ -841,7 +836,7 @@ class InstitutionAlertRuleSerializer(serializers.ModelSerializer):
     def get_recipient_devices(self, obj) -> int:
         # A list passes every station's count in at once (one grouped query);
         # a single rule — created, paused, resumed — counts its own station.
-        code = obj.station.station_code
+        code = obj.station_code
         counts = self.context.get("recipient_devices")
         if counts is None:
             counts = reachable_device_counts([code])
@@ -856,9 +851,13 @@ class InstitutionAlertRuleSerializer(serializers.ModelSerializer):
         400 naming the field. Scoped to the caller's own rules: another
         institution sharing the sensor may hold a rule at the same threshold.
         """
+        # `station` arrives under its source, `station_id`, already resolved
+        # to the caller's contracted station by `validate_station`.
+        station = attrs.pop("station_id")
+        attrs["station"] = station
         duplicate = InstitutionAlertRule.objects.filter(
             institution=self._institution(),
-            station=attrs["station"],
+            station_code=station.station_code,
             threshold=attrs["threshold"],
         ).exists()
         if duplicate:

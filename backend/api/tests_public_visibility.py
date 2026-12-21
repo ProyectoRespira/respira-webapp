@@ -425,7 +425,12 @@ PUBLIC_ROUTES_WITHOUT_STATION_DATA = {
 # Institutional and staff routes: authenticated, scoped to the caller's own
 # contracts or to staff, and out of scope of the public guard (WEB 06 covers
 # private access).
-AUTHENTICATED_ROUTE_PREFIXES = ("institution", "action-logs", "admin-users")
+AUTHENTICATED_ROUTE_PREFIXES = (
+    "institution",
+    "action-logs",
+    "alert-rules",
+    "admin-users",
+)
 
 
 def _route_names(resolver):

@@ -37,6 +37,7 @@ from .models import (
     Stations,
 )
 from .push import send_institution_alerts
+from .control_fixtures import publish_for_tests
 from .tests_window_helpers import UnrestrictedWindowMixin
 
 User = get_user_model()
@@ -84,6 +85,8 @@ class AlertRuleApiTestCase(UnrestrictedWindowMixin, APITestCase):
             station_code="RSP-003",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.own_station, self.shared_station, self.other_station)
 
         self.institution = Institution.objects.create(legal_name="Industria Ejemplo")
         self.other = Institution.objects.create(legal_name="Municipalidad")

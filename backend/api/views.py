@@ -70,7 +70,7 @@ from .models import (
     UserRole,
     get_institution_contracts,
     get_institution_for_user,
-    get_institution_station_ids,
+    get_institution_station_codes,
     latest_station_readings,
     resolve_institution_station,
     station_details_for,
@@ -2083,13 +2083,16 @@ class InstitutionAlertRuleViewSet(
         # set keeps a rule out of the panel once its sensor's contract is
         # gone, so a former lessee is not shown the follower count of a
         # sensor that may now be somebody else's.
+        # The station name is not a column any more (stations are addressed by
+        # code since the cutover), so the list is put in name order in
+        # `list`, after the names are resolved in one pass.
         queryset = (
             InstitutionAlertRule.objects.filter(
                 institution=institution,
-                station_id__in=get_institution_station_ids(institution),
+                station_code__in=get_institution_station_codes(institution),
             )
-            .select_related("institution", "station", "state")
-            .order_by("station__name", "threshold", "pk")
+            .select_related("institution", "state")
+            .order_by("threshold", "pk")
         )
 
         if self.action == "list":
@@ -2097,7 +2100,7 @@ class InstitutionAlertRuleViewSet(
             if requested_station is not None:
                 station = resolve_institution_station(institution, requested_station)
                 queryset = (
-                    queryset.filter(station_id=station.id)
+                    queryset.filter(station_code=station.station_code)
                     if station is not None
                     else queryset.none()
                 )
@@ -2110,11 +2113,22 @@ class InstitutionAlertRuleViewSet(
         return context
 
     def list(self, request, *args, **kwargs):
-        """Counts every listed sensor's recipients in one query, not one per row."""
-        rules = list(self.filter_queryset(self.get_queryset()))
+        """Counts every listed sensor's recipients in one query, not one per row.
+
+        Station names are resolved in one pass too, and the rules sorted by
+        them (then threshold), so the panel shows each sensor's rules together.
+        """
+        rules = attach_station_refs(self.filter_queryset(self.get_queryset()))
+        rules.sort(
+            key=lambda rule: (
+                rule.station.name if rule.station is not None else "",
+                rule.threshold,
+                rule.pk,
+            )
+        )
         context = self.get_serializer_context()
         context["recipient_devices"] = reachable_device_counts(
-            rule.station.station_code for rule in rules
+            rule.station_code for rule in rules
         )
         serializer = self.get_serializer_class()(rules, many=True, context=context)
         return Response(serializer.data)
