@@ -60,6 +60,38 @@ Table ownership between Django-owned data (`django_admin`) and the data pipeline
 
 ---
 
+## Database — Private institutional data (`private_data`)
+
+A second, read-only connection, alias `private_data`, for the data served only to institutions and never published: the `respira_private` schema built by respira-data's dbt project of the same name. Today the institutional panel reads the hourly CO2, VOC, NOx, temperature and humidity readings from it (`GET /api/institution/environment/`).
+
+| Variable                            | Required                    | Default                     | Where used                    | Notes |
+| ----------------------------------- | --------------------------- | --------------------------- | ----------------------------- | ----- |
+| `BACKEND_PRIVATE_POSTGRES_USER`     | Yes, for the feature in production | —                    | `backend/backend/settings.py` | The private reader role (`backend_private_reader`), with `USAGE` on `respira_private` and `SELECT` on its tables, and nothing else. |
+| `BACKEND_PRIVATE_POSTGRES_PASSWORD` | Yes, with the user          | —                           | `backend/backend/settings.py` | Its password. Both must be set; one without the other counts as unset. |
+| `BACKEND_PRIVATE_POSTGRES_HOST`     | No                          | `BACKEND_POSTGRES_HOST`     | `backend/backend/settings.py` | Only if the private data lives on another server. |
+| `BACKEND_PRIVATE_POSTGRES_PORT`     | No                          | `BACKEND_POSTGRES_PORT`     | `backend/backend/settings.py` | |
+| `BACKEND_PRIVATE_POSTGRES_DB`       | No                          | `BACKEND_POSTGRES_DB`       | `backend/backend/settings.py` | |
+
+The SSL variables below apply to both connections.
+
+How the connection is fixed, regardless of these variables:
+
+- **`search_path` is `respira_private` and nothing else.** An unqualified table name on `private_data` resolves there or nowhere, so `.using("private_data")` cannot reach `respira_gold` or `django_admin`; `default` keeps its own `django_admin, respira_gold, public`, without `respira_private`.
+- **Read-only.** Every transaction on it starts read-only (`default_transaction_read_only=on`), on top of the role's grants and of the ORM guard (`api.gold.ReadOnlyGoldModel`) that every private model inherits.
+- **Routing.** `private_data.routers.PrivateDataRouter` sends the models of the `private_data` app there and nothing else; Django never migrates onto it. The tables have no Django migration: respira-data owns their DDL, and tests create a throwaway copy (`private_data/testing.py`).
+
+When the credentials are missing:
+
+| Context | Behaviour |
+| --- | --- |
+| `BACKEND_DEBUG=true` (local) | Falls back to the `BACKEND_POSTGRES_*` credentials, still read-only and with the private `search_path`. If the table is not there, the endpoint answers 503 and the panel hides the cards. |
+| `manage.py test` (CI and local) | Always uses the default connection's credentials and database, so it shares the test database Django creates. |
+| Production (`BACKEND_DEBUG=false`) | The alias is not defined. Startup is unaffected; the environment endpoint answers 503 and the panel hides the cards. |
+
+Check the connection after a deploy or a grant change with `python manage.py check_private_data`: it prints the role, the `search_path` and whether transactions are read-only, reads each private table, and exits non-zero when the alias is missing or cannot read.
+
+---
+
 ## Database — SSL (optional)
 
 All four are optional. Set only the ones your database provider requires.

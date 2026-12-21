@@ -962,6 +962,40 @@ class InstitutionReadingsSerializer(serializers.Serializer):
     readings = InstitutionReadingPointSerializer(many=True)
 
 
+class InstitutionEnvironmentPointSerializer(serializers.Serializer):
+    """One hour of environmental readings; any metric may be ``null``.
+
+    Named after the respira_private columns, which carry their unit: CO2 in
+    ppm, temperature in °C, relative humidity in %. ``voc_index`` and
+    ``nox_index`` are Sensirion indices from 1 to 500, where 100 is the
+    sensor's own average over the last 24 hours — not concentrations, and
+    without a unit.
+    """
+
+    # Paraguayan time with its offset, like the PM series.
+    ts = serializers.DateTimeField(default_timezone=REPORT_TIME_ZONE)
+    co2 = serializers.FloatField(allow_null=True, help_text="ppm")
+    voc_index = serializers.FloatField(
+        allow_null=True,
+        help_text="Index 1–500; 100 = the sensor's own 24 h average.",
+    )
+    nox_index = serializers.FloatField(
+        allow_null=True,
+        help_text="Index 1–500; 100 = the sensor's own 24 h average.",
+    )
+    temperature_c = serializers.FloatField(allow_null=True, help_text="°C")
+    humidity = serializers.FloatField(allow_null=True, help_text="%")
+
+
+class InstitutionEnvironmentSerializer(serializers.Serializer):
+    """CO2, VOC, NOx, temperature and humidity for one of the institution's sensors."""
+
+    station = serializers.IntegerField()
+    has_data = serializers.BooleanField()
+    latest = InstitutionEnvironmentPointSerializer(allow_null=True)
+    readings = InstitutionEnvironmentPointSerializer(many=True)
+
+
 class DeviceFollowerSerializer(serializers.ModelSerializer):
     """One station a mobile installation follows.
 

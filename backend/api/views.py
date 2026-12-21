@@ -31,6 +31,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import GenericViewSet, ModelViewSet, ReadOnlyModelViewSet
 
 from backend.client_ip import get_client_ip
+from private_data.service import station_environment
 
 from . import invitations
 from .airgradient import AirGradientError, location_id_for_station
@@ -83,6 +84,7 @@ from .serializers import (
     HealthSerializer,
     InstitutionAlertSerializer,
     InstitutionDashboardSerializer,
+    InstitutionEnvironmentSerializer,
     InstitutionLoginSerializer,
     InstitutionNotificationSerializer,
     InstitutionPasswordResetConfirmSerializer,
@@ -916,6 +918,9 @@ def _build_institution_dashboard(institution, requested_station_id=None):
 READINGS_PERIOD_HOURS = {"24h": 24, "7d": 7 * 24, "30d": 30 * 24}
 READINGS_DEFAULT_PERIOD = "7d"
 
+# The environment endpoint's hourly series: five days, fixed.
+ENVIRONMENT_SERIES_HOURS = 5 * 24
+
 
 def _hourly_pm_series(station_id, hours, now=None):
     """The last ``hours`` hours of PM2.5 / PM10, one point per hour, oldest first.
@@ -1315,6 +1320,73 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
             "readings": _hourly_pm_series(station.id, READINGS_PERIOD_HOURS[period]),
         }
         return Response(InstitutionReadingsSerializer(payload).data)
+
+    @extend_schema(
+        summary=(
+            "CO2, VOC, NOx, temperature and humidity for one of the caller's sensors"
+        ),
+        description=(
+            "The sensor's environmental readings, from the private "
+            "institutional data (never published in the public views). Only "
+            "AirGradient sensors report them; any other sensor answers "
+            "`has_data: false`.\n\n"
+            "- `latest`: the newest hourly reading, however old, with `ts` the "
+            "start of its hour. `null` when the sensor has none (then "
+            "`has_data` is `false`).\n"
+            "- `readings`: the last 5 days, one point per hour (120), oldest "
+            "first, ending at the start of the current hour. Every hour is "
+            "present; an hour with no reading has every metric `null`, so gaps "
+            "stay visible.\n\n"
+            "Any single metric may be `null` in an hour that has others. "
+            "Units: `co2` ppm, `temperature_c` °C, `humidity` % (relative). "
+            "`voc_index` and `nox_index` are Sensirion indices from 1 to 500 "
+            "where 100 is the sensor's own average over the last 24 hours: "
+            "they are not concentrations (not ppb) and have no unit. No "
+            "reference ranges are applied.\n\n"
+            "`ts` is in Paraguayan time with an explicit offset "
+            "(`2026-11-18T00:00:00-03:00`). `station` is resolved like the "
+            "dashboard's: one of the institution's own contracted sensors, the "
+            "first one when omitted; a `station` outside the caller's own "
+            "contracts is a 404. 503 when the private data connection is not "
+            "configured or cannot be read: clients hide these readings."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="station",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description=(
+                    "Which of the institution's contracted sensors to read. "
+                    "Defaults to the first one."
+                ),
+            ),
+        ],
+        responses={
+            200: InstitutionEnvironmentSerializer,
+            503: OpenApiTypes.OBJECT,
+        },
+    )
+    @action(detail=False, methods=["get"])
+    def environment(self, request, *args, **kwargs):
+        """Its own endpoint, like ``readings``, and read from ``private_data``.
+
+        The station is resolved against the caller's contracts on ``default``
+        *before* the private connection is touched: a foreign or unknown
+        station is a 404 whether or not private data is available, so a 503
+        never tells a caller anything about a sensor that is not theirs.
+        """
+        institution = get_institution_for_user(request.user)
+        station = resolve_institution_station(
+            institution, request.query_params.get("station")
+        )
+        if station is None:
+            raise NotFound("This institution does not have an assigned sensor.")
+
+        payload = {
+            "station": station.id,
+            **station_environment(station.id, ENVIRONMENT_SERIES_HOURS),
+        }
+        return Response(InstitutionEnvironmentSerializer(payload).data)
 
     @extend_schema(
         summary="List the alerts recorded for the caller's institution",

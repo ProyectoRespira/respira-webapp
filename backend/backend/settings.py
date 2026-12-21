@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 import os
+import sys
 from dotenv import load_dotenv
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,10 @@ SECRET_KEY = os.getenv("BACKEND_SECRET_KEY", "respira-backend-dev-secret-key")
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("BACKEND_DEBUG", "false").lower() == "true"
 
+# `manage.py test`, which CI runs with DEBUG on but a developer may not. Only
+# the private_data connection below reads it.
+RUNNING_TESTS = sys.argv[1:2] == ["test"]
+
 initialize_glitchtip(
     dsn=os.getenv("BACKEND_GLITCHTIP_DSN", "").strip(),
     environment=os.getenv("GLITCHTIP_ENVIRONMENT", "").strip(),
@@ -105,6 +110,10 @@ INSTALLED_APPS = [
     "axes",
     "accounts",
     "api",
+    # Read-only models over respira_private, read through the `private_data`
+    # connection. An app of its own, without migrations: these tables belong
+    # to respira-data's dbt, so Django never creates or alters them.
+    "private_data",
 ]
 
 # Custom user model authenticated by email (see accounts app).
@@ -302,6 +311,74 @@ if all(postgres_config.values()):
     default_db = DATABASES["default"]
     db_options_map = default_db.setdefault("OPTIONS", {})
     db_options_map["options"] = f"-c search_path={','.join(quoted_schemas)}"
+
+    # private_data: a second, read-only connection to the institutional
+    # serving schema `respira_private` (respira-data's dbt project of the same
+    # name), which holds data that is never published — today the hourly
+    # CO2 / VOC / NOx / temperature / humidity readings. It is a separate alias,
+    # not one more schema on `default`, so that the public backend role never
+    # needs a grant on respira_private and a query can only reach it on
+    # purpose (see private_data/routers.py).
+    #
+    # * Its own role (BACKEND_PRIVATE_POSTGRES_USER/_PASSWORD; in infra,
+    #   `backend_private_reader`, SELECT-only on respira_private).
+    # * search_path is respira_private and nothing else: an unqualified table
+    #   name on this connection can only resolve there.
+    # * default_transaction_read_only: every transaction on it starts read-only,
+    #   so even a fallback to writable credentials cannot write through it.
+    #
+    # Without its own credentials the alias falls back to the default ones in
+    # DEBUG and under `manage.py test` (CI and local runs, where one superuser
+    # owns everything). In production it is left out altogether: the panel's
+    # environment endpoint then answers 503 and the cards hide, and nothing
+    # else is affected. Under tests it always reuses the default database and
+    # credentials, so it shares the test database Django creates for
+    # `default` instead of trying to create one of its own.
+    private_user = _env_str("BACKEND_PRIVATE_POSTGRES_USER", "")
+    private_password = os.getenv("BACKEND_PRIVATE_POSTGRES_PASSWORD") or ""
+    private_credentials: tuple[str, str] | None
+    if RUNNING_TESTS:
+        private_credentials = (
+            postgres_config_clean["USER"],
+            postgres_config_clean["PASSWORD"],
+        )
+    elif private_user and private_password:
+        private_credentials = (private_user, private_password)
+    elif DEBUG:
+        private_credentials = (
+            postgres_config_clean["USER"],
+            postgres_config_clean["PASSWORD"],
+        )
+    else:
+        private_credentials = None
+
+    if private_credentials is not None:
+
+        def _private_env(key: str, default: str) -> str:
+            return default if RUNNING_TESTS else _env_str(key, default)
+
+        DATABASES["private_data"] = {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": _private_env(
+                "BACKEND_PRIVATE_POSTGRES_DB", postgres_config_clean["NAME"]
+            ),
+            "USER": private_credentials[0],
+            "PASSWORD": private_credentials[1],
+            "HOST": _private_env(
+                "BACKEND_PRIVATE_POSTGRES_HOST", postgres_config_clean["HOST"]
+            ),
+            "PORT": _private_env(
+                "BACKEND_PRIVATE_POSTGRES_PORT", postgres_config_clean["PORT"]
+            ),
+            "OPTIONS": {
+                # The same SSL settings as `default`; only `options` differs.
+                **db_options,
+                "options": (
+                    f"-c search_path={_quote_postgres_identifier('respira_private')}"
+                    " -c default_transaction_read_only=on"
+                ),
+            },
+        }
 else:
     DATABASES = {
         "default": {
@@ -309,6 +386,12 @@ else:
             "NAME": str(BASE_DIR / "db.sqlite3"),
         }
     }
+
+# Sends every model of the private_data app to the `private_data` connection
+# and keeps everything else off it. Harmless when that alias is not configured:
+# nothing reaches a private model without going through
+# private_data.service, which checks for the alias first.
+DATABASE_ROUTERS = ["private_data.routers.PrivateDataRouter"]
 
 
 # Password validation
