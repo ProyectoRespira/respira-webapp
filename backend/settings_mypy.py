@@ -31,3 +31,4 @@ DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 INSTITUTION_PASSWORD_RESET_URL = "/institucion/restablecer-clave"
 INSTITUTION_EMAIL_LOGO_URL = "/favicon.png"
 ACCOUNT_EMAILS_IN_BACKGROUND = True
+MOBILE_TOKEN_TTL_DAYS = 30
