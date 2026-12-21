@@ -46,7 +46,13 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    inline_serializer,
+)
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -60,6 +66,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
+from rest_framework import serializers
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -80,6 +87,7 @@ from .models import (
     get_institution_station_ids,
     resolve_institution_station,
 )
+from .openapi import FORBIDDEN, NO_SENSOR
 from .permissions import IsInstitutionUser
 
 logger = logging.getLogger(__name__)
@@ -632,7 +640,8 @@ def build_monthly_report_pdf(institution, contract, stats, threshold, actions) -
         "sensor: totals, days per AQI category and a day-by-day table. "
         "Defaults to the last complete month, since the current one would "
         "change between downloads. Returns 404 when the institution has no "
-        "assigned sensor."
+        "assigned sensor, and 400 for a malformed `month` or one that has not "
+        "started yet. Open to every institution user (`admin` and `member`)."
     ),
     parameters=[
         OpenApiParameter(
@@ -644,7 +653,27 @@ def build_monthly_report_pdf(institution, contract, stats, threshold, actions) -
         ),
         STATION_PARAMETER,
     ],
-    responses={(200, "application/pdf"): OpenApiTypes.BINARY},
+    responses={
+        (200, "application/pdf"): OpenApiResponse(
+            OpenApiTypes.BINARY,
+            description="The PDF, as an attachment (`Content-Disposition`).",
+        ),
+        400: OpenApiResponse(
+            OpenApiTypes.OBJECT,
+            description="Malformed `month`, or a month that has not started.",
+            examples=[
+                OpenApiExample(
+                    "Bad month",
+                    value={
+                        "month": "Expected a month in YYYY-MM format, e.g. 2026-07."
+                    },
+                    response_only=True,
+                )
+            ],
+        ),
+        403: FORBIDDEN,
+        404: NO_SENSOR,
+    },
 )
 class InstitutionMonthlyReportView(APIView):
     permission_classes = [IsAuthenticated, IsInstitutionUser]
@@ -692,14 +721,50 @@ class InstitutionMonthlyReportView(APIView):
     summary="List the months the institution has a report for",
     description=(
         "The months the institution's own sensor recorded readings in, oldest "
-        "first, each as `YYYY-MM` with its reading count. Drives the month "
-        "selector: a month absent from this list would produce an empty "
-        "report. Scoped to the caller's institution and to months on or after "
-        "its contract start. Returns 404 when the institution has no assigned "
-        "sensor."
+        "first, each as `YYYY-MM` with a Spanish label (`noviembre de 2026`). "
+        "Drives the month selector: a month absent from this list would "
+        "produce an empty report. Scoped to the caller's institution and to "
+        "months on or after its contract start. `default` is the month to "
+        "preselect: the newest complete month with data, else the newest "
+        "month listed, and `null` when the list is empty. Returns 404 when "
+        "the institution has no assigned sensor."
     ),
     parameters=[STATION_PARAMETER],
-    responses={200: OpenApiTypes.OBJECT},
+    responses={
+        200: OpenApiResponse(
+            inline_serializer(
+                name="InstitutionReportMonths",
+                fields={
+                    "months": inline_serializer(
+                        name="InstitutionReportMonth",
+                        fields={
+                            "month": serializers.CharField(help_text="YYYY-MM"),
+                            "label": serializers.CharField(),
+                        },
+                        many=True,
+                    ),
+                    "default": serializers.CharField(
+                        allow_null=True, help_text="YYYY-MM, or null."
+                    ),
+                },
+            ),
+            examples=[
+                OpenApiExample(
+                    "Two months",
+                    value={
+                        "months": [
+                            {"month": "2026-10", "label": "octubre de 2026"},
+                            {"month": "2026-11", "label": "noviembre de 2026"},
+                        ],
+                        "default": "2026-11",
+                    },
+                    response_only=True,
+                )
+            ],
+        ),
+        403: FORBIDDEN,
+        404: NO_SENSOR,
+    },
 )
 class InstitutionReportMonthsView(APIView):
     permission_classes = [IsAuthenticated, IsInstitutionUser]
@@ -906,9 +971,11 @@ def build_raw_export_csv(location_type: str, rows) -> bytes:
         "more, up to 366 days per file. Timestamps are given in both "
         "sensor-local time and UTC. Returns 404 when the institution has no "
         "assigned sensor or the sensor is not linked to the provider, and "
-        "400 when the range is longer than a single export may carry or the "
-        "provider is unreachable. An `X-Respira-Partial-Export` header on a "
-        "200 counts the sub-ranges the provider failed to serve."
+        "400 when a date is malformed, `to` precedes `from`, the range is "
+        "longer than a single export may carry or the provider is "
+        "unreachable. An `X-Respira-Partial-Export` header on a 200 counts "
+        "the sub-ranges the provider failed to serve. Open to every "
+        "institution user (`admin` and `member`)."
     ),
     parameters=[
         OpenApiParameter(
@@ -916,7 +983,10 @@ def build_raw_export_csv(location_type: str, rows) -> bytes:
             type=OpenApiTypes.DATE,
             location=OpenApiParameter.QUERY,
             required=False,
-            description="First day to include (YYYY-MM-DD). Defaults to the contract start.",
+            description=(
+                "First day to include (YYYY-MM-DD). Defaults to the 90 days "
+                "ending at `to`, but never before the contract start."
+            ),
         ),
         OpenApiParameter(
             name="to",
@@ -928,10 +998,31 @@ def build_raw_export_csv(location_type: str, rows) -> bytes:
         STATION_PARAMETER,
     ],
     responses={
-        (
-            200,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ): OpenApiTypes.BINARY
+        (200, "text/csv"): OpenApiResponse(
+            OpenApiTypes.BINARY,
+            description=(
+                "UTF-8 CSV with a byte-order mark, as an attachment "
+                "(`Content-Disposition`)."
+            ),
+        ),
+        400: OpenApiResponse(
+            OpenApiTypes.OBJECT,
+            description=(
+                "Malformed date, inverted or too long a range, or the provider "
+                "is unreachable (`detail`)."
+            ),
+            examples=[
+                OpenApiExample(
+                    "Bad date",
+                    value={
+                        "from": "Expected a date in YYYY-MM-DD format, e.g. 2026-07-01."
+                    },
+                    response_only=True,
+                )
+            ],
+        ),
+        403: FORBIDDEN,
+        404: NO_SENSOR,
     },
 )
 class InstitutionRawExportView(APIView):

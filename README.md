@@ -80,6 +80,12 @@ Configuration reference for all services:
 - [Frontend environment variables](docs/frontend-env-vars.md)
 - [Proxy environment variables](docs/proxy-env-vars.md)
 
+## API
+
+The OpenAPI schema is served at `/api/schema/` (Swagger UI at
+`/api/schema/swagger-ui/`). For the institutional panel's endpoints, auth and
+roles, see [Institution Panel API](docs/institution-panel-api.md).
+
 ## Scheduled jobs
 
 Per-sensor push alerts are not sent by the app or by any deploy step: a systemd
