@@ -57,6 +57,7 @@ from .models import (
     get_institution_for_user,
     latest_station_readings,
     resolve_institution_station,
+    station_details_for,
 )
 from .pagination import StandardResultsSetPagination
 from .permissions import (
@@ -67,6 +68,7 @@ from .permissions import (
 )
 from .public_visibility import public_stations_for
 from .push import catch_up_follower
+from .station_directory import attach_station_refs
 from .serializers import (
     ActionLogSerializer,
     AdminUserCreateSerializer,
@@ -774,19 +776,28 @@ def _supports_raw_export(station) -> bool:
 
 
 def _dashboard_sensor(station):
-    details = getattr(station, "details", None)
+    """The selected sensor's own block of the dashboard.
+
+    ``station`` is the institution's contracted station
+    (:class:`~api.station_directory.StationRef`); its gold row, its details
+    and its latest reading are each read by code or id on their own, never
+    joined, so a station gold does not list still answers, with what is
+    known about it.
+    """
+    details = station_details_for(station)
+    gold = Stations.objects.filter(station_code=station.station_code).first()
     # The same lookup as the selector's per-sensor AQI, so the selected
     # sensor's circle and its dashboard always come from the same row.
     last_reading = latest_station_readings([station.id]).get(station.id)
     return {
         "id": station.id,
         "name": station.name,
-        "status": "online" if station.is_station_on else "offline",
+        "status": "online" if gold is not None and gold.is_station_on else "offline",
         "location": {
             "city": details.city if details else None,
             "specific_location": details.specific_location if details else None,
-            "latitude": station.latitude,
-            "longitude": station.longitude,
+            "latitude": gold.latitude if gold else None,
+            "longitude": gold.longitude if gold else None,
         },
         "last_measurement_at": last_reading.date_utc if last_reading else None,
         "supports_raw_export": _supports_raw_export(station),
@@ -856,19 +867,23 @@ def _dashboard_available_sensors(institution):
     station's own payload carries. The AQIs come from one query for every
     sensor (``latest_station_readings``), not one per option.
     """
-    contracts = list(get_institution_contracts(institution))
-    latest = latest_station_readings(contract.station_id for contract in contracts)
+    stations = [
+        contract.station
+        for contract in get_institution_contracts(institution)
+        if contract.station is not None and contract.station.id is not None
+    ]
+    latest = latest_station_readings(station.id for station in stations)
     return [
         {
-            "id": contract.station_id,
-            "name": contract.station.name,
+            "id": station.id,
+            "name": station.name,
             "aqi": (
-                round_aqi(latest[contract.station_id].aqi_pm2_5)
-                if contract.station_id in latest
+                round_aqi(latest[station.id].aqi_pm2_5)
+                if station.id in latest
                 else None
             ),
         }
-        for contract in contracts
+        for station in stations
     ]
 
 
@@ -1045,25 +1060,27 @@ def _institution_notifications(institution, station=None):
 
     alerts = (
         InstitutionAlert.objects.filter(institution=institution)
-        .select_related("station", "rule")
+        .select_related("rule")
         .order_by("-triggered_at", "-id")
     )
     broadcasts = (
         PushBroadcast.objects.filter(institution=institution)
         .exclude(scope=PushBroadcast.SCOPE_ALL)
-        .select_related("station")
         .order_by("-sent_at", "-id")
     )
 
     if station is not None:
-        alerts = alerts.filter(station_id=station.id)
+        alerts = alerts.filter(station_code=station.station_code)
         broadcasts = broadcasts.filter(
-            Q(station_id=station.id) | Q(station__isnull=True)
+            Q(station_code=station.station_code) | Q(station_code="")
         )
 
-    notifications = [_notification_from_alert(alert) for alert in alerts]
+    notifications = [
+        _notification_from_alert(alert) for alert in attach_station_refs(alerts)
+    ]
     notifications += [
-        _notification_from_broadcast(broadcast) for broadcast in broadcasts
+        _notification_from_broadcast(broadcast)
+        for broadcast in attach_station_refs(broadcasts)
     ]
 
     # Newest first, with the id breaking ties so two notifications stamped in
@@ -1337,9 +1354,7 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         """
         institution = get_institution_for_user(request.user)
         queryset = (
-            InstitutionAlert.objects.filter(institution=institution).select_related(
-                "station"
-            )
+            InstitutionAlert.objects.filter(institution=institution)
             if institution is not None
             else InstitutionAlert.objects.none()
         )
@@ -1348,17 +1363,17 @@ class InstitutionViewSet(ReadOnlyModelViewSet):
         if requested_station is not None:
             station = resolve_institution_station(institution, requested_station)
             queryset = (
-                queryset.filter(station_id=station.id)
+                queryset.filter(station_code=station.station_code)
                 if station is not None
                 else queryset.none()
             )
 
         page = self.paginate_queryset(queryset)
         if page is not None:
-            serializer = self.get_serializer(page, many=True)
+            serializer = self.get_serializer(attach_station_refs(page), many=True)
             return self.get_paginated_response(serializer.data)
 
-        serializer = self.get_serializer(queryset, many=True)
+        serializer = self.get_serializer(attach_station_refs(queryset), many=True)
         return Response(serializer.data)
 
     @extend_schema(
@@ -1634,18 +1649,28 @@ class ActionLogViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericVi
             return ActionLog.objects.none()
 
         queryset = ActionLog.objects.filter(institution=institution).select_related(
-            "institution", "station", "alert"
+            "institution", "alert"
         )
 
         requested_station = self.request.query_params.get("station")
         if requested_station is not None:
             station = resolve_institution_station(institution, requested_station)
             queryset = (
-                queryset.filter(station_id=station.id)
+                queryset.filter(station_code=station.station_code)
                 if station is not None
                 else queryset.none()
             )
         return queryset
+
+    def paginate_queryset(self, queryset):
+        # Every row's station (and its alert's) resolved in one pass rather
+        # than once per row by the serializer.
+        page = super().paginate_queryset(queryset)
+        if page is None:
+            return None
+        attach_station_refs(page)
+        attach_station_refs(entry.alert for entry in page if entry.alert is not None)
+        return page
 
     def get_serializer_context(self):
         """Hand the caller's institution to the serializer's validation.

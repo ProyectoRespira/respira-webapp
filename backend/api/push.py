@@ -38,6 +38,7 @@ from .models import (
     InstitutionAlert,
     InstitutionAlertRule,
     InstitutionAlertRuleState,
+    InstitutionContract,
     PushBroadcast,
     PushNotificationWindow,
     SensorAlert,
@@ -569,7 +570,7 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
     """
     if broadcast.scope == PushBroadcast.SCOPE_ALL:
         return None
-    if broadcast.scope == PushBroadcast.SCOPE_STATION and broadcast.station is None:
+    if broadcast.scope == PushBroadcast.SCOPE_STATION and not broadcast.station_code:
         return []
     if broadcast.scope != PushBroadcast.SCOPE_STATION and broadcast.institution is None:
         return []
@@ -596,7 +597,7 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
                 broadcast.institution_id,
             )
             return []
-        station = broadcast.station
+        station = _gold_station(broadcast.station_code)
         if station is None or station not in public:
             # Logged by id: a code can name a private station, and logs travel
             # further than this database.
@@ -607,12 +608,27 @@ def _broadcast_station_codes(broadcast: PushBroadcast) -> list[str] | None:
             )
             return []
         return [station.station_code]
+    contracted = list(
+        InstitutionContract.objects.filter(
+            institution=broadcast.institution
+        ).values_list("station_code", flat=True)
+    )
     stations = public.stations(
-        Stations.objects.filter(
-            institution_contracts__institution=broadcast.institution
-        )
+        Stations.objects.filter(station_code__in=contracted)
     ).values_list("station_code", flat=True)
     return [code for code in stations if code]
+
+
+def _gold_station(station_code: str) -> Stations | None:
+    """The gold row of a station code, or ``None`` when gold does not list it.
+
+    The push paths only ever notify the public followers of a public
+    station, so gold is the right place to read it from: a station gold does
+    not list has no public followers to notify.
+    """
+    if not station_code:
+        return None
+    return Stations.objects.filter(station_code=station_code).first()
 
 
 def _station_belongs_to_institution(broadcast: PushBroadcast) -> bool:
@@ -627,11 +643,11 @@ def _station_belongs_to_institution(broadcast: PushBroadcast) -> bool:
     rather than relying on that: both fields are nullable, so a function that
     reads them has to say what it does with a null.
     """
-    if broadcast.institution_id is None or broadcast.station_id is None:
+    if broadcast.institution_id is None or not broadcast.station_code:
         return True
-    return Stations.objects.filter(
-        pk=broadcast.station_id,
-        institution_contracts__institution_id=broadcast.institution_id,
+    return InstitutionContract.objects.filter(
+        institution_id=broadcast.institution_id,
+        station_code=broadcast.station_code,
     ).exists()
 
 
@@ -781,12 +797,11 @@ def _firing_rule_copy(station: Stations, aqi: float) -> tuple[str, str] | None:
     catch-up with a string of notifications, the newest follower being the only
     person interrupted several times for a single reading.
 
-    ``station_id`` is safe to match on here (unlike in stored rows) because it
-    is read and used within the same request.
+    Matched on the station's code, which is what a rule is keyed by.
     """
     rule = (
         InstitutionAlertRule.objects.filter(
-            is_active=True, station_id=station.id, threshold__lt=aqi
+            is_active=True, station_code=station.station_code, threshold__lt=aqi
         )
         .order_by("-threshold")
         .first()
@@ -813,8 +828,8 @@ def evaluate_rule(rule: InstitutionAlertRule) -> Delivery | None:
     if not rule.is_active:
         return None
 
-    station = rule.station
-    if station is None or not station.station_code or not station.is_station_on:
+    station = _gold_station(rule.station_code)
+    if station is None or not station.is_station_on:
         return None
     # A rule's only recipients are the station's public followers, so a rule
     # on a station that is not public right now has nobody it may notify. It
@@ -881,7 +896,8 @@ def evaluate_rule(rule: InstitutionAlertRule) -> Delivery | None:
             SensorAlert.record(station.station_code, level, aqi, delivery.accepted)
             InstitutionAlert.objects.create(
                 institution=rule.institution,
-                station=station,
+                station_code=station.station_code,
+                station_id=station.id,
                 aqi_value=aqi,
                 # Copied, not referenced: editing the rule's threshold later
                 # must not rewrite what this event fired at. The `rule` link is
@@ -958,15 +974,22 @@ def send_institution_alerts(dry_run: bool = False) -> SendResult:
         result.errors.append(POLICY_UNAVAILABLE)
         return result
 
-    rules = (
+    rules = list(
         InstitutionAlertRule.objects.filter(is_active=True)
-        .select_related("institution", "station")
+        .select_related("institution")
         .order_by("institution_id", "threshold")
     )
+    # Each rule's gold station, read once for the run and matched by code.
+    gold = {
+        station.station_code: station
+        for station in Stations.objects.filter(
+            station_code__in={rule.station_code for rule in rules if rule.station_code}
+        )
+    }
 
     for rule in rules:
-        station = rule.station
-        if station is None or not station.station_code:
+        station = gold.get(rule.station_code)
+        if station is None:
             continue
         if not station.is_station_on:
             continue

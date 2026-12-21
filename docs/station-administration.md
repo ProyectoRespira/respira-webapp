@@ -64,3 +64,38 @@ Three steps, in this order:
 
 Deployed with steps 1 and 2 swapped, those three stations would come back on for
 one pipeline run.
+
+## Station details and contracts (since the `station_code` cutover)
+
+Station details, contracts, alert rules, their alerts, broadcasts and action
+logs point at a station by `station_code`, not by `stations.id`, so they
+survive gold no longer listing a private station. In the admin:
+
+- **Station details** have their own page (Admin → **Station details**). The
+  station page links to it ("Add details" / "Edit the details").
+- **Contracts** are added from the Institution page or the contract
+  changelist. The station page lists every institution leasing the sensor,
+  each linked to its contract.
+- The station select offers every station in `respira_control.station_catalog`
+  (public and private) and in gold, by name.
+
+The API keeps answering with numeric station ids: each is the registry id of
+the record's code (`respira_control.station_id_registry`), which never changes.
+
+### Rolling the cutover out
+
+Migrations `0038` (gate) and `0039` (schema) refuse to run until every
+contract, station detail and alert rule holds the code the registry gives its
+`station_id`. A blocked gate fails `migrate`, and with it the container start,
+so check first, on the running previous release:
+
+1. `python manage.py backfill_station_codes` — report only.
+2. `python manage.py backfill_station_codes --list` — review anything not
+   `ok` (prints codes and names: run it in a shell, not in CI logs).
+3. `python manage.py backfill_station_codes --apply`, then `--check` until it
+   passes. `stale` rows need `--apply --include-stale` after review.
+4. Deploy. `0038` re-applies the unambiguous fills for rows created since step
+   3 (hourly alerts, mostly), checks again, and `0039` switches the models.
+
+Going back is `migrate api 0037`: `station_id` is kept and written on every
+save, so the foreign keys come back with the same ids.

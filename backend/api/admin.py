@@ -5,6 +5,8 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import Count, OuterRef, Subquery
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -18,9 +20,12 @@ from . import invitations, push, user_import
 from .background import run_after_response
 from .forms import (
     InstitutionAlertRuleForm,
+    InstitutionContractForm,
     InstitutionForm,
     InstitutionTypeForm,
     PushBroadcastForm,
+    StationDetailsForm,
+    StationReferenceInlineFormSet,
     StationStatusOverrideForm,
     UserImportConfirmForm,
     UserImportUploadForm,
@@ -52,6 +57,7 @@ from .models import (
     Stations,
     faq_missing_langs,
 )
+from .station_directory import station_name_expression, station_refs
 
 # Shown after every activation/deactivation: the override row is written
 # immediately, but `stations.is_station_on` is only rewritten by the pipeline.
@@ -82,21 +88,105 @@ class RegionsViewer(ReadOnlyModelAdmin):
     ordering = ("name",)
 
 
-class StationDetailsInline(admin.StackedInline):
-    """Operational details edited from the station page.
+class StationListFilter(admin.SimpleListFilter):
+    """Filter a model addressed by ``station_code`` by station, listed by name.
 
-    ``StationDetails`` has no changelist of its own — a details record only
-    makes sense next to its station, so the station page is the single place
-    operators manage it (replacing the operational spreadsheet).
+    Offers only the stations the rows actually point at, named through the
+    station directory (catalog, then gold), so a private station is listed
+    under its name like any other.
     """
 
-    model = StationDetails
-    can_delete = False
-    # One blank form when a station has no details yet, so the operator lands
-    # straight on the fields instead of having to click "Add another".
-    extra = 1
-    verbose_name_plural = "Station details"
+    title = "station"
+    parameter_name = "station_code"
+
+    def lookups(self, request, model_admin):
+        codes = (
+            model_admin.get_queryset(request)
+            .exclude(station_code="")
+            .order_by()
+            .values_list("station_code", flat=True)
+            .distinct()
+        )
+        refs = station_refs(codes)
+        return sorted(
+            ((code, ref.name) for code, ref in refs.items()),
+            key=lambda option: option[1].casefold(),
+        )
+
+    def queryset(self, request, queryset):
+        if self.value():
+            return queryset.filter(station_code=self.value())
+        return queryset
+
+
+class StationNameMixin:
+    """Changelist column naming the station of a ``station_code`` row.
+
+    Annotated in the changelist query (a subquery on the catalog and on gold,
+    by code, on the same connection) rather than resolved per row, and
+    searchable under ``_station_name``.
+    """
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(_station_name=station_name_expression())
+        )
+
+    @admin.display(description="Station", ordering="_station_name")
+    def station_name(self, obj):
+        name = getattr(obj, "_station_name", None)
+        if name is None:
+            station = obj.station
+            name = station.name if station else None
+        return name
+
+
+class StationContractsInlineDisplay:
+    """Read-only list of the contracts on one station, for the station pages."""
+
+    @admin.display(description="Leasing institutions")
+    def leasing_institutions(self, obj):
+        code = getattr(obj, "station_code", "")
+        contracts = (
+            InstitutionContract.objects.filter(station_code=code)
+            .select_related("institution")
+            .order_by("institution__legal_name", "pk")
+            if code
+            else []
+        )
+        if not contracts:
+            return "—"
+        return format_html_join(
+            mark_safe("<br>"),
+            '<a href="{}">{}</a> ({})',
+            (
+                (
+                    reverse("admin:api_institutioncontract_change", args=[c.pk]),
+                    c.institution,
+                    c.get_contract_status_display(),
+                )
+                for c in contracts
+            ),
+        )
+
+
+@admin.register(StationDetails)
+class StationDetailsAdmin(StationNameMixin, RoleBasedModelAdmin):
+    """Operational details of a station, one record per station code.
+
+    Its own page since the cutover: details used to be an inline of the gold
+    station page, but they are keyed by code now and a private station has
+    to keep them after gold stops listing it. The station page links here.
+    """
+
+    form = StationDetailsForm
+    list_display = ("station_name", "station_code", "city", "model", "serial_number")
+    search_fields = ("station_code", "_station_name", "serial_number", "city")
+    ordering = ("station_code",)
     fieldsets = (
+        (None, {"fields": ("station",)}),
         ("Hardware", {"fields": ("serial_number", "sensor_type", "model")}),
         (
             "Location",
@@ -111,51 +201,22 @@ class StationDetailsInline(admin.StackedInline):
     )
 
 
-class StationContractInline(admin.TabularInline):
-    """The institutions leasing this sensor, one row per contract.
-
-    The sensor-first view of the same rows ``InstitutionContractInline``
-    shows institution-first. Both exist because operators arrive from both
-    directions: "add a sensor to this client" starts at the institution,
-    while "who is paying for this device" starts here — and since a sensor
-    may now be shared, that second question no longer has a single answer
-    readable from the station page without this.
-
-    Adding a row here associates the *existing* station with another
-    institution; it never creates a station, which is what keeps one physical
-    device as one ``stations`` record no matter how many institutions lease
-    it. Removing a row detaches only that institution, leaving every other
-    contract on the sensor untouched.
-    """
-
-    model = InstitutionContract
-    extra = 0
-    autocomplete_fields = ("institution",)
-    fields = (
-        "institution",
-        "contract_status",
-        "start_date",
-        "end_date",
-        "monthly_fee",
-    )
-    verbose_name = "Leasing institution"
-    verbose_name_plural = "Leasing institutions"
-    show_change_link = True
-
-
 @admin.register(Stations)
-class StationsViewer(RoleBasedModelAdmin):
-    """Station page: the station itself is immutable, its details are not.
+class StationsViewer(StationContractsInlineDisplay, RoleBasedModelAdmin):
+    """Station page: the station itself is immutable.
 
     ``stations`` is written by the dbt gold pipeline, so every one of its own
     fields is in ``readonly_fields`` and add/delete are disabled for everyone —
     a record can never be edited into a state the next pipeline run overwrites.
 
-    It cannot extend ``ReadOnlyModelAdmin`` like ``RegionsViewer`` does, though:
-    Django refuses to save inlines when the parent denies change permission, and
-    the DoD requires editing StationDetails from this page. Change permission is
-    therefore granted on the details model instead — "you may open this station
-    to edit its details" — never on the station fields themselves.
+    Its details and contracts used to be inlines here. They are keyed by
+    ``station_code`` since the cutover, with no foreign key for an inline to
+    follow, and they have to outlive gold dropping a private station; so
+    they have their own pages, and this one links to them: the details
+    record, and every institution leasing the sensor.
+
+    Not a ``ReadOnlyModelAdmin`` because of the activate/deactivate actions,
+    which write ``StationOverride`` rows and are gated on that model.
     """
 
     list_display = ("name", "region", "is_station_on", "is_pattern_station")
@@ -170,14 +231,16 @@ class StationsViewer(RoleBasedModelAdmin):
         "longitude",
         "is_station_on",
         "is_pattern_station",
+        "station_details",
+        "leasing_institutions",
     )
     fieldsets = (
         (None, {"fields": ("name", "region")}),
         ("Pipeline", {"fields": ("station_code",)}),
         ("Coordinates", {"fields": ("latitude", "longitude")}),
         ("Status", {"fields": ("is_station_on", "is_pattern_station")}),
+        ("Operations", {"fields": ("station_details", "leasing_institutions")}),
     )
-    inlines = (StationDetailsInline, StationContractInline)
     actions = ("activate_stations", "deactivate_stations")
     status_override_template = "admin/api/stations/status_override_confirmation.html"
 
@@ -188,23 +251,38 @@ class StationsViewer(RoleBasedModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
-        # Opens the station page for editing its inlines only; the station's
-        # own fields stay read-only regardless. Either inline is reason enough
-        # to open it: Django refuses to save an inline when the parent denies
-        # change permission, so someone who may manage contracts but not
-        # details would otherwise find the leasing inline read-only.
-        return request.user.has_perm(
-            "api.change_stationdetails"
-        ) or request.user.has_perm("api.change_institutioncontract")
+        # Nothing on this page is editable: the station's own fields belong
+        # to the pipeline, and its details and contracts have their own pages.
+        return False
 
-    def save_model(self, request, obj, form, change):
-        # Every station field is readonly, so this page never has a
-        # legitimate change to `obj` itself — only its StationDetails inline
-        # does, saved separately by `save_formset`. Skip the parent save
-        # instead of calling it: `Stations` is a `ReadOnlyGoldModel` and
-        # `obj.save()` unconditionally rejects writes to a dbt-owned table,
-        # even one that changes nothing (see api/gold.py).
-        pass
+    def has_view_permission(self, request, obj=None):
+        # Whoever manages details or contracts arrives here looking for a
+        # station, so either permission is enough to browse the list.
+        return (
+            super().has_view_permission(request, obj)
+            or request.user.has_perm("api.change_stationdetails")
+            or request.user.has_perm("api.change_institutioncontract")
+        )
+
+    @admin.display(description="Station details")
+    def station_details(self, obj):
+        details = (
+            StationDetails.objects.filter(station_code=obj.station_code).first()
+            if obj.station_code
+            else None
+        )
+        if details is not None:
+            return format_html(
+                '<a href="{}">Edit the details</a>',
+                reverse("admin:api_stationdetails_change", args=[details.pk]),
+            )
+        if not obj.station_code:
+            return "—"
+        return format_html(
+            '<a href="{}?station={}">Add details</a>',
+            reverse("admin:api_stationdetails_add"),
+            obj.pk,
+        )
 
     def has_override_permission(self, request):
         """Gate for the activate/deactivate actions (``permissions=["override"]``).
@@ -459,8 +537,9 @@ class InstitutionContractInline(admin.TabularInline):
     """
 
     model = InstitutionContract
+    form = InstitutionContractForm
+    formset = StationReferenceInlineFormSet
     extra = 0
-    autocomplete_fields = ("station",)
     fields = ("station", "contract_status", "start_date", "end_date", "monthly_fee")
     verbose_name = "Contracted sensor"
     verbose_name_plural = "Contracted sensors"
@@ -829,7 +908,7 @@ class SensitiveGroupAdmin(RoleBasedModelAdmin):
 
 
 @admin.register(InstitutionContract)
-class InstitutionContractAdmin(RoleBasedModelAdmin):
+class InstitutionContractAdmin(StationNameMixin, RoleBasedModelAdmin):
     """Leasing contracts binding an Institution to a station.
 
     One row per leased sensor per institution, so an institution appears as
@@ -844,22 +923,24 @@ class InstitutionContractAdmin(RoleBasedModelAdmin):
     contract-first view of the same rows.
     """
 
+    form = InstitutionContractForm
     list_display = (
         "institution",
-        "station",
+        "station_name",
         "contract_status",
         "start_date",
         "end_date",
         "monthly_fee",
     )
-    list_filter = ("contract_status",)
+    list_filter = ("contract_status", StationListFilter)
     search_fields = (
         "institution__legal_name",
         "institution__display_name",
-        "station__name",
+        "station_code",
+        "_station_name",
     )
     ordering = ("-start_date",)
-    autocomplete_fields = ("institution", "station")
+    autocomplete_fields = ("institution",)
     readonly_fields = ("created_at", "updated_at")
     fieldsets = (
         (None, {"fields": ("institution", "station", "contract_status")}),
@@ -1054,7 +1135,7 @@ class InstitutionAlertEventInline(admin.TabularInline):
 
 
 @admin.register(InstitutionAlertRule)
-class InstitutionAlertRuleAdmin(RoleBasedModelAdmin):
+class InstitutionAlertRuleAdmin(StationNameMixin, RoleBasedModelAdmin):
     """Institutional alerts: what triggers one, what it says, and when it fired.
 
     The single page for the feature. The fields configure the alert — threshold,
@@ -1069,7 +1150,7 @@ class InstitutionAlertRuleAdmin(RoleBasedModelAdmin):
     inlines = (InstitutionAlertEventInline,)
     list_display = (
         "institution",
-        "station",
+        "station_name",
         "threshold",
         "push_title",
         "is_active",
@@ -1080,13 +1161,14 @@ class InstitutionAlertRuleAdmin(RoleBasedModelAdmin):
     search_fields = (
         "institution__legal_name",
         "institution__display_name",
-        "station__name",
+        "station_code",
+        "_station_name",
         "push_title",
         "push_body",
     )
     ordering = ("institution", "threshold")
     # `state` included so `firing_state` does not issue a query per row.
-    list_select_related = ("institution", "station", "state")
+    list_select_related = ("institution", "state")
     # `station` deliberately stays a plain select rather than an autocomplete:
     # the form narrows it to the chosen institution's single contracted sensor,
     # and an autocomplete widget would go back to the server for its options and
@@ -1166,17 +1248,13 @@ class InstitutionAlertRuleAdmin(RoleBasedModelAdmin):
         ):
             return JsonResponse({"detail": "Not permitted."}, status=403)
 
-        contracts = (
-            InstitutionContract.objects.filter(
-                institution_id=request.GET.get("institution") or 0
-            )
-            .select_related("station")
-            .order_by("station__name", "pk")
-        )
+        institution = Institution.objects.filter(
+            pk=request.GET.get("institution") or 0
+        ).first()
         stations = [
-            {"id": contract.station_id, "name": contract.station.name}
-            for contract in contracts
-            if contract.station is not None
+            {"id": station.id, "name": station.name}
+            for station in (institution_stations(institution) if institution else [])
+            if station.id is not None
         ]
         return JsonResponse(
             {"stations": stations, "station": stations[0] if stations else None}
@@ -1270,7 +1348,7 @@ class InstitutionAlertRuleAdmin(RoleBasedModelAdmin):
 
 
 @admin.register(PushBroadcast)
-class PushBroadcastAdmin(ReadOnlyModelAdmin):
+class PushBroadcastAdmin(StationNameMixin, ReadOnlyModelAdmin):
     """Send a notification that has nothing to do with air quality, and the log of them.
 
     The page for messages an AQI threshold cannot express — planned maintenance,
@@ -1290,7 +1368,7 @@ class PushBroadcastAdmin(ReadOnlyModelAdmin):
         "sent_at",
         "scope",
         "institution",
-        "station",
+        "station_name",
         "push_title",
         "recipients",
         "failures",
@@ -1299,7 +1377,7 @@ class PushBroadcastAdmin(ReadOnlyModelAdmin):
     list_filter = ("scope", "sent_at", "institution")
     search_fields = ("push_title", "push_body")
     ordering = ("-sent_at",)
-    list_select_related = ("institution", "station", "sent_by")
+    list_select_related = ("institution", "sent_by")
     compose_template = "admin/api/pushbroadcast/compose.html"
     change_list_template = "admin/api/pushbroadcast/change_list.html"
 
@@ -1495,8 +1573,8 @@ class InstitutionAlertRuleStateAdmin(ReadOnlyModelAdmin):
 
     list_display = ("rule", "is_firing", "last_aqi", "last_notified_at", "updated_at")
     list_filter = ("is_firing",)
-    search_fields = ("rule__institution__legal_name", "rule__station__name")
-    list_select_related = ("rule", "rule__institution", "rule__station")
+    search_fields = ("rule__institution__legal_name", "rule__station_code")
+    list_select_related = ("rule", "rule__institution")
 
     def has_module_permission(self, request):
         return False
@@ -1531,7 +1609,7 @@ class InstitutionAlertRuleStateAdmin(ReadOnlyModelAdmin):
 
 
 @admin.register(InstitutionAlert)
-class InstitutionAlertEventAdmin(ReadOnlyModelAdmin):
+class InstitutionAlertEventAdmin(StationNameMixin, ReadOnlyModelAdmin):
     """The individual firings, registered but kept out of the menu.
 
     Still registered for two reasons that have nothing to do with browsing it:
@@ -1552,19 +1630,20 @@ class InstitutionAlertEventAdmin(ReadOnlyModelAdmin):
     list_display = (
         "triggered_at",
         "institution",
-        "station",
+        "station_name",
         "aqi_value",
         "alert_threshold",
         "resolved_at",
     )
-    list_filter = ("institution", "station", "triggered_at")
+    list_filter = ("institution", StationListFilter, "triggered_at")
     search_fields = (
         "institution__legal_name",
         "institution__display_name",
-        "station__name",
+        "station_code",
+        "_station_name",
     )
     ordering = ("-triggered_at",)
-    list_select_related = ("institution", "station", "rule")
+    list_select_related = ("institution", "rule")
 
     def has_module_permission(self, request):
         """Keeps this out of the admin index without unregistering it.
@@ -1624,7 +1703,7 @@ class AlertLinkFilter(admin.SimpleListFilter):
 
 
 @admin.register(ActionLog)
-class ActionLogAdmin(ReadOnlyModelAdmin):
+class ActionLogAdmin(StationNameMixin, ReadOnlyModelAdmin):
     """The institutional action history, for review from the backoffice.
 
     ``ReadOnlyModelAdmin`` — for everyone, superadmins included — because this
@@ -1637,22 +1716,23 @@ class ActionLogAdmin(ReadOnlyModelAdmin):
     list_display = (
         "timestamp",
         "institution",
-        "station",
+        "station_name",
         "aqi",
         "alert",
         "note_excerpt",
     )
-    list_filter = (AlertLinkFilter, "institution", "station", "timestamp")
+    list_filter = (AlertLinkFilter, "institution", StationListFilter, "timestamp")
     search_fields = (
         "institution__legal_name",
         "institution__display_name",
-        "station__name",
+        "station_code",
+        "_station_name",
         "note",
     )
     ordering = ("-timestamp", "-id")
-    list_select_related = ("institution", "station", "alert")
+    list_select_related = ("institution", "alert")
     fieldsets = (
-        (None, {"fields": ("institution", "station", "timestamp", "aqi")}),
+        (None, {"fields": ("institution", "station_name", "timestamp", "aqi")}),
         ("Alert", {"fields": ("alert",)}),
         ("Action", {"fields": ("note",)}),
     )

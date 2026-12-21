@@ -570,7 +570,7 @@ class ActionLogAdminTests(ActionLogTestCase):
 
     def test_filter_by_station(self):
         self.assertEqual(
-            self.changelist(station__id__exact=self.other_station.pk),
+            self.changelist(station_code=self.other_station.station_code),
             [self.foreign_entry],
         )
 

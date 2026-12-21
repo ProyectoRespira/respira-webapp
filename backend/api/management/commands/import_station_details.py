@@ -132,7 +132,9 @@ class Command(BaseCommand):
                 name = self._candidate_names(row)[0]
 
                 values = self._values(row, line_number)
-                details = StationDetails.objects.filter(station=station).first()
+                details = StationDetails.objects.filter(
+                    station_code=station.station_code
+                ).first()
                 if details is None:
                     StationDetails.objects.create(station=station, **values)
                     created += 1

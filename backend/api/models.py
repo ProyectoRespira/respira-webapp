@@ -115,73 +115,207 @@ class Stations(ReadOnlyGoldModel):
     def __str__(self):
         return self.name
 
+    @classmethod
+    def seed_for_tests(cls, **kwargs):
+        """Seed a gold station; one seeded without a code gets ``test_station_<id>``.
+
+        Every real station has a code, and the operational models can only
+        point at a station through it. Passing ``station_code=""`` explicitly
+        still seeds a station without one.
+        """
+        station = super().seed_for_tests(**kwargs)
+        if "station_code" not in kwargs:
+            station.station_code = f"test_station_{station.id}"
+            station.update_for_tests(update_fields=["station_code"])
+        return station
+
     @property
     def coordinates(self):
         return (self.latitude, self.longitude)
 
 
-def station_code_field() -> models.CharField:
-    """The ``station_code`` column every operational model carries beside ``station``.
+def station_code_field(**options) -> models.CharField:
+    """The ``station_code`` column of the six operational models.
 
-    The six models that point at a station (:class:`StationDetails`,
-    :class:`InstitutionContract`, :class:`InstitutionAlert`,
-    :class:`InstitutionAlertRule`, :class:`PushBroadcast`, :class:`ActionLog`)
-    do so through a FK to ``stations.id``. That id is served by gold, which
-    will stop listing private stations, so the link has to move to the
-    station's code, the key :class:`DeviceFollower` and
-    :class:`StationOverride` already use.
+    The station a contract, its rules, their alerts, a broadcast, an action
+    log or a station's details are about. Since the cutover (WEB 02,
+    migration ``0039``) it is *the* reference: the models no longer hold a
+    foreign key to gold ``stations``, which stops listing a station once it
+    is private, and authorization, filters and uniqueness are keyed on it.
 
-    The move happens in two steps so it can be rolled back. This column is
-    added next to ``station`` and filled by the ``backfill_station_codes``
-    command, which reads the code for each ``station_id`` from respira-data's
-    station id registry. Nothing reads the column yet, and ``station`` stays
-    the field the application uses until the cutover switches the readers
-    and drops the FK. That command's ``--check`` is what the cutover has to
-    pass first (see :mod:`api.station_codes`).
-
-    ``editable=False`` because the code is copied, never chosen: the admin
-    forms (some use ``fields = "__all__"``) would otherwise offer a free-text
-    box that could disagree with the station selected right next to it.
-    Blank means "not resolved yet", hence ``default=""`` rather than NULL, the
-    same convention as :attr:`Stations.station_code`.
+    ``editable=False`` because the code is chosen through a station select
+    (``api.forms.StationChoiceField``) and copied from the catalog, never
+    typed: a free-text box would accept a code no station has.
     """
     return models.CharField(
         max_length=255,
-        blank=True,
-        default="",
+        db_index=True,
         editable=False,
-        help_text=(
-            "The station's stable code, copied from the station id registry "
-            "by the backfill_station_codes command. Blank until resolved."
-        ),
+        help_text="The station's stable code (respira_control.station_id_registry).",
+        **options,
     )
 
 
-class StationDetails(models.Model):
+def station_id_field(**options) -> models.BigIntegerField:
+    """``station_id``: the registry id of ``station_code``, kept beside it.
+
+    No longer a foreign key, and not authoritative: :meth:`StationCodeReference.save`
+    rewrites it from the registry whenever the row is saved, so it follows
+    the code. Kept because the API answers in numeric ids (``station`` in
+    every payload), and because it is the column the pre-cutover foreign key
+    used, which is what lets migration ``0039`` be reversed without losing
+    anything.
+    """
+    return models.BigIntegerField(
+        editable=False,
+        help_text=(
+            "Registry id of station_code, for the API's numeric ids. "
+            "Derived from the code on save."
+        ),
+        **options,
+    )
+
+
+def _code_of(station) -> str:
+    if station is None:
+        return ""
+    code = getattr(station, "station_code", None)
+    if code is None:
+        raise TypeError(
+            "Filter on a station object (anything with a station_code), or on "
+            f"station_code itself; got {station!r}."
+        )
+    return code
+
+
+class StationCodeQuerySet(models.QuerySet):
+    """Lets ``station=`` lookups keep working, answered by ``station_code``.
+
+    ``filter(station=obj)``, ``station__in=[...]`` and ``station__isnull``
+    become the same lookups on the code, so ``get``/``get_or_create`` read
+    as before the cutover while the query itself never leaves the table: no
+    join to gold, which may not list the station at all.
+    """
+
+    def _filter_or_exclude(self, negate, args, kwargs):
+        if any(key == "station" or key.startswith("station__") for key in kwargs):
+            kwargs = {
+                **{
+                    key: value
+                    for key, value in kwargs.items()
+                    if key != "station" and not key.startswith("station__")
+                },
+                **self._station_lookups(kwargs),
+            }
+        return super()._filter_or_exclude(negate, args, kwargs)
+
+    @staticmethod
+    def _station_lookups(kwargs) -> dict:
+        lookups: dict[str, object] = {}
+        for key, value in kwargs.items():
+            if key in ("station", "station__exact"):
+                lookups["station_code"] = _code_of(value)
+            elif key == "station__in":
+                lookups["station_code__in"] = [_code_of(item) for item in value]
+            elif key == "station__isnull":
+                lookups["station_code__exact" if value else "station_code__gt"] = ""
+            elif key.startswith("station__"):
+                raise TypeError(
+                    f"{key}: stations are not joined since the station_code "
+                    "cutover; filter on station_code."
+                )
+        return lookups
+
+
+class StationCodeReference(models.Model):
+    """What the six operational models share: a station addressed by its code.
+
+    ``station`` is a property, not a relation. Reading it gives an
+    :class:`api.station_directory.StationRef` (code, registry id and name,
+    resolved without a join and cached on the instance); assigning it a gold
+    ``Stations`` row, a catalog row or a reference sets ``station_code`` and
+    ``station_id`` together. Django sends constructor keywords that name a
+    property through its setter, so ``InstitutionContract(station=...)`` keeps
+    working.
+
+    What changed is lookups: there is no ``station__name`` to filter or order
+    on any more. Filter on ``station_code`` (``station=obj`` is translated to
+    it, see :class:`StationCodeQuerySet`), and resolve names in bulk with
+    :func:`api.station_directory.attach_station_refs`.
+    """
+
+    objects = StationCodeQuerySet.as_manager()
+
+    class Meta:
+        abstract = True
+
+    @property
+    def station(self):
+        if not self.station_code:
+            return None
+        cached = self.__dict__.get("_station_ref")
+        if cached is None or cached.station_code != self.station_code:
+            from .station_directory import station_ref
+
+            cached = station_ref(self.station_code)
+            self.__dict__["_station_ref"] = cached
+        return cached
+
+    @station.setter
+    def station(self, value):
+        self.__dict__.pop("_station_ref", None)
+        if value is None:
+            self.station_code = ""
+            self.station_id = None
+            return
+        code = getattr(value, "station_code", "") or ""
+        if not code:
+            raise ValueError(
+                f"{value!s} has no station_code; a record can only point at a "
+                "station by its code."
+            )
+        self.station_code = code
+        self.station_id = getattr(value, "id", None)
+
+    def cache_station_ref(self, ref) -> None:
+        """Keep an already-resolved reference (see ``attach_station_refs``)."""
+        if ref is None:
+            self.__dict__.pop("_station_ref", None)
+        else:
+            self.__dict__["_station_ref"] = ref
+
+    def save(self, *args, **kwargs):
+        # The id follows the code, from the registry whenever it knows the
+        # code. A code no source knows keeps the id the row was given, and so
+        # does a row without a code: a history row the backfill could not
+        # resolve keeps the only reference it has.
+        if self.station_code:
+            from .station_directory import station_ref
+
+            ref = station_ref(self.station_code)
+            if ref is not None and ref.id is not None:
+                self.station_id = ref.id
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "station_code" in update_fields:
+                kwargs["update_fields"] = {*update_fields, "station_id"}
+        super().save(*args, **kwargs)
+
+
+class StationDetails(StationCodeReference):
     """Operational and contact information for a station, owned by the backend.
 
     Kept out of ``stations`` — which the dbt gold pipeline rewrites on every run
     — so operators can edit it from the admin without the next run overwriting
     it. Replaces the operational Google Spreadsheet.
 
-    ``db_constraint=False``: dbt materializes ``stations`` as a table and drops
-    and recreates it on every run, so a physical FOREIGN KEY would either break
-    that run or be dropped with CASCADE. The one-to-one relationship (and its
-    unique index) is enforced at the Django level instead.
-
-    ``stations.id`` used to come from a ``row_number()`` in dbt and shift when
-    a station was added. respira-data now keeps it stable through its station
-    id registry, and ``station_code`` (see :func:`station_code_field`) is the
-    key this record moves to once gold stops listing every station.
+    One record per station, keyed by ``station_code`` (unique). It used to be
+    a one-to-one onto gold ``stations``; since the cutover it is not tied to
+    gold at all, so a private station keeps its details once gold stops
+    listing it. Read it with :func:`station_details_for`.
     """
 
-    station = models.OneToOneField(
-        "Stations",
-        on_delete=models.DO_NOTHING,
-        db_constraint=False,
-        related_name="details",
-    )
-    station_code = station_code_field()
+    station_code = station_code_field(unique=True)
+    station_id = station_id_field(unique=True)
     serial_number = models.CharField(max_length=255, blank=True)
     sensor_type = models.CharField(max_length=255, blank=True)
     model = models.CharField(max_length=255, blank=True)
@@ -202,7 +336,15 @@ class StationDetails(models.Model):
         verbose_name_plural = "station details"
 
     def __str__(self):
-        return f"Details for {self.station.name}"
+        return f"Details for {self.station}"
+
+
+def station_details_for(station) -> "StationDetails | None":
+    """The details recorded for a station (anything with a ``station_code``)."""
+    code = getattr(station, "station_code", "") or ""
+    if not code:
+        return None
+    return StationDetails.objects.filter(station_code=code).first()
 
 
 class PanelSection(models.TextChoices):
@@ -338,7 +480,7 @@ class Institution(models.Model):
         return list(PanelSection.values)
 
 
-class InstitutionContract(models.Model):
+class InstitutionContract(StationCodeReference):
     """The leasing contract binding an :class:`Institution` to a station.
 
     One row per leased sensor *per institution*: both sides are plain FKs, so
@@ -359,15 +501,14 @@ class InstitutionContract(models.Model):
     which filter by the caller's *own* contracts. A caller-supplied station id
     is therefore never trusted as a lookup — see those functions.
 
-    ``unique_together`` on ``(institution, station)`` replaces it, in the one
-    sense still worth enforcing: the same institution should not hold two
-    contracts over the same sensor, which would double it in the dashboard's
-    selector and in every notification fan-out.
+    ``(institution, station_code)`` is unique, in the one sense still worth
+    enforcing: the same institution should not hold two contracts over the
+    same sensor, which would double it in the dashboard's selector and in
+    every notification fan-out.
 
-    ``station`` mirrors :class:`StationDetails`: ``db_constraint=False``, since
-    dbt drops and recreates ``stations`` on every gold run and a physical
-    FOREIGN KEY would not survive that. The relationship (and its unique index)
-    is enforced at the Django level.
+    The station is ``station_code`` (see :class:`StationCodeReference`), not
+    a foreign key to gold: a contract on a private station has to outlive
+    gold no longer listing it.
     """
 
     class ContractStatus(models.TextChoices):
@@ -379,13 +520,8 @@ class InstitutionContract(models.Model):
     institution = models.ForeignKey(
         "Institution", on_delete=models.CASCADE, related_name="contracts"
     )
-    station = models.ForeignKey(
-        "Stations",
-        on_delete=models.DO_NOTHING,
-        db_constraint=False,
-        related_name="institution_contracts",
-    )
     station_code = station_code_field()
+    station_id = station_id_field(db_index=True)
     contract_status = models.CharField(
         max_length=20,
         choices=ContractStatus.choices,
@@ -403,14 +539,21 @@ class InstitutionContract(models.Model):
     class Meta:
         db_table = "institution_contract"
         constraints = [
+            # A blank code is a row the backfill could not verify; the cutover
+            # refuses to run while one exists, so the condition only keeps
+            # such rows from colliding with each other before it.
             models.UniqueConstraint(
-                fields=("institution", "station"),
-                name="unique_institution_station_contract",
+                fields=("institution", "station_code"),
+                condition=~models.Q(station_code=""),
+                name="unique_institution_station_code_contract",
+                violation_error_message=(
+                    "This institution already has a contract for this sensor."
+                ),
             )
         ]
 
     def __str__(self):
-        return f"{self.institution} — {self.station.name}"
+        return f"{self.institution} — {self.station}"
 
 
 class InstitutionRole(models.TextChoices):
@@ -489,36 +632,59 @@ def get_institution_for_user(user) -> "Institution | None":
     return link.institution if link else None
 
 
-def get_institution_contracts(institution):
+def get_institution_contracts(institution) -> "list[InstitutionContract]":
     """An institution's contracts, one per leased sensor, by station name.
 
     Ordered by station name rather than by signing date: this drives the
     dashboard's sensor selector, where an operator looks for a sensor by name
     and not by when it happened to be contracted.
+
+    A list, sorted in Python: the name comes from the station directory
+    (catalog, then gold), never from a join, so a contract on a station gold
+    does not list is still here. Every contract's ``station`` is resolved in
+    the same pass.
     """
     if institution is None:
-        return InstitutionContract.objects.none()
-    return (
-        InstitutionContract.objects.filter(institution=institution)
-        .select_related("station")
-        .order_by("station__name", "pk")
+        return []
+    from .station_directory import attach_station_refs
+
+    contracts = attach_station_refs(
+        InstitutionContract.objects.filter(institution=institution).order_by("pk")
+    )
+    return sorted(
+        contracts,
+        key=lambda contract: (str(contract.station).casefold(), contract.pk),
     )
 
 
-def get_institution_station_ids(institution) -> set[int]:
-    """Station ids an institution is entitled to act on.
+def get_institution_station_codes(institution) -> set[str]:
+    """Station codes an institution is entitled to act on.
 
     The single authority on "which sensors are mine": every institutional
-    endpoint answers that question here rather than querying contracts itself,
-    so a caller-supplied station id is always checked against the same set.
+    endpoint answers that question here (or through
+    :func:`resolve_institution_station`) rather than querying contracts
+    itself, so a caller-supplied station is always checked against the same
+    set.
     """
     if institution is None:
         return set()
     return set(
         InstitutionContract.objects.filter(institution=institution).values_list(
-            "station_id", flat=True
+            "station_code", flat=True
         )
     )
+
+
+def get_institution_station_ids(institution) -> set[int]:
+    """The API ids of :func:`get_institution_station_codes`, from the registry.
+
+    Derived from the codes rather than read from the contracts'
+    ``station_id`` column, so the code stays the only thing granting access.
+    """
+    from .station_directory import station_refs
+
+    refs = station_refs(get_institution_station_codes(institution))
+    return {ref.id for ref in refs.values() if ref.id is not None}
 
 
 def resolve_institution_station(institution, requested_id=None):
@@ -526,12 +692,16 @@ def resolve_institution_station(institution, requested_id=None):
 
     The one place a caller-supplied station id is allowed to influence what
     gets read, and it is a *filter*, never a lookup: the id is matched against
-    the institution's own contracts, so a forged or borrowed id resolves to
-    nothing instead of reaching another institution's sensor.
+    the ids of the institution's own contracted codes, so a forged or
+    borrowed id resolves to nothing instead of reaching another institution's
+    sensor.
 
     With no id — the single-sensor case, and any first load — the first
     contracted station stands in, which is what lets a one-sensor institution
     use the dashboard without ever choosing anything.
+
+    Returns an :class:`api.station_directory.StationRef`; its
+    ``station_code`` is what the caller reads by from then on.
     """
     contracts = get_institution_contracts(institution)
 
@@ -540,11 +710,13 @@ def resolve_institution_station(institution, requested_id=None):
             requested_id = int(requested_id)
         except (TypeError, ValueError):
             return None
-        contract = contracts.filter(station_id=requested_id).first()
-        return contract.station if contract is not None else None
+        for contract in contracts:
+            station = contract.station
+            if station is not None and station.id == requested_id:
+                return station
+        return None
 
-    contract = contracts.first()
-    return contract.station if contract is not None else None
+    return contracts[0].station if contracts else None
 
 
 class SensitiveGroup(models.Model):
@@ -601,7 +773,7 @@ class InstitutionAlertConfig(models.Model):
         return f"Alert config for {self.institution}"
 
 
-class InstitutionAlert(models.Model):
+class InstitutionAlert(StationCodeReference):
     """A poor-air-quality event recorded for an institution's station.
 
     Records that an institution's AQI threshold was actually crossed, so an
@@ -613,21 +785,14 @@ class InstitutionAlert(models.Model):
     an alert generator exists. Adding one is purely additive: it neither reads
     nor changes the existing notification path.
 
-    ``station`` mirrors :class:`InstitutionContract`: ``db_constraint=False``
-    because dbt drops and recreates ``stations`` on every gold run, so a
-    physical FOREIGN KEY would not survive it.
+    The station is ``station_code``, like :class:`InstitutionContract`'s.
     """
 
     institution = models.ForeignKey(
         "Institution", on_delete=models.CASCADE, related_name="alerts"
     )
-    station = models.ForeignKey(
-        "Stations",
-        on_delete=models.DO_NOTHING,
-        db_constraint=False,
-        related_name="institution_alerts",
-    )
     station_code = station_code_field()
+    station_id = station_id_field(db_index=True)
     aqi_value = models.FloatField(
         help_text="AQI reading that triggered the alert.",
     )
@@ -667,7 +832,7 @@ class InstitutionAlert(models.Model):
         return f"{self.institution} — AQI {self.aqi_value} at {self.triggered_at:%Y-%m-%d %H:%M}"
 
 
-class InstitutionAlertRule(models.Model):
+class InstitutionAlertRule(StationCodeReference):
     """An institution's configurable push alert for one of its stations.
 
     What makes institutional alerts *configurable* rather than compiled in: the
@@ -690,21 +855,14 @@ class InstitutionAlertRule(models.Model):
     would change what a single row means and break that serializer's
     assumption, for a gain this model provides on its own.
 
-    ``station`` mirrors :class:`InstitutionContract`: ``db_constraint=False``
-    because dbt drops and recreates ``stations`` on every gold run, so a
-    physical FOREIGN KEY would not survive it.
+    The station is ``station_code``, like :class:`InstitutionContract`'s.
     """
 
     institution = models.ForeignKey(
         "Institution", on_delete=models.CASCADE, related_name="alert_rules"
     )
-    station = models.ForeignKey(
-        "Stations",
-        on_delete=models.DO_NOTHING,
-        db_constraint=False,
-        related_name="institution_alert_rules",
-    )
     station_code = station_code_field()
+    station_id = station_id_field(db_index=True)
     threshold = models.PositiveIntegerField(
         help_text=(
             "AQI value above which this rule notifies the station's followers. "
@@ -750,8 +908,13 @@ class InstitutionAlertRule(models.Model):
             # fire together, every time, and send the same follower two
             # notifications about one reading.
             models.UniqueConstraint(
-                fields=["institution", "station", "threshold"],
-                name="uniq_alert_rule_per_threshold",
+                fields=["institution", "station_code", "threshold"],
+                condition=~models.Q(station_code=""),
+                name="uniq_alert_rule_per_code_threshold",
+                violation_error_message=(
+                    "This institution already has an alert at this threshold "
+                    "for this sensor."
+                ),
             )
         ]
 
@@ -832,7 +995,7 @@ class InstitutionAlertRuleState(models.Model):
         return cls.objects.select_for_update().get(rule_id=rule_id)
 
 
-class PushBroadcast(models.Model):
+class PushBroadcast(StationCodeReference):
     """One manually sent push, and the record that it was sent.
 
     Separate from :class:`InstitutionAlertRule` because the two are different
@@ -888,16 +1051,9 @@ class PushBroadcast(models.Model):
             "Set when notifying an institution's followers; blank for all users."
         ),
     )
-    station = models.ForeignKey(
-        "Stations",
-        on_delete=models.DO_NOTHING,
-        db_constraint=False,
-        blank=True,
-        null=True,
-        related_name="broadcasts",
-        help_text="Set when notifying one sensor's followers.",
-    )
-    station_code = station_code_field()
+    # Blank (and null) unless the send is about one sensor.
+    station_code = station_code_field(blank=True, default="")
+    station_id = station_id_field(db_index=True, blank=True, null=True)
     push_title = models.CharField(max_length=100)
     push_body = models.TextField(max_length=500)
     recipients = models.PositiveIntegerField(
@@ -932,7 +1088,7 @@ class PushBroadcast(models.Model):
         return f"{self.get_scope_display()} — {self.push_title}"
 
 
-class ActionLog(models.Model):
+class ActionLog(StationCodeReference):
     """An action an institution took in response to an air quality event.
 
     The institutional audit trail: what was decided or done, when, on which
@@ -946,8 +1102,9 @@ class ActionLog(models.Model):
     * ``institution`` cascades — the history belongs to the institution and has
       no meaning once the institution is gone (same as ``InstitutionContract``
       and ``InstitutionUser``).
-    * ``station`` is ``DO_NOTHING`` with ``db_constraint=False``, like every
-      other backend-owned model pointing at the dbt-managed ``stations``.
+    * ``station_code`` names the station, like every other operational
+      model's: no foreign key, so the entry outlives gold dropping the
+      station.
     * ``alert`` is ``SET_NULL`` — the alert is context, not the record's
       subject. Removing an alert must not erase the fact that the institution
       acted, so the entry survives as an action without a linked alert.
@@ -956,13 +1113,8 @@ class ActionLog(models.Model):
     institution = models.ForeignKey(
         "Institution", on_delete=models.CASCADE, related_name="action_logs"
     )
-    station = models.ForeignKey(
-        "Stations",
-        on_delete=models.DO_NOTHING,
-        db_constraint=False,
-        related_name="action_logs",
-    )
     station_code = station_code_field()
+    station_id = station_id_field(db_index=True)
     alert = models.ForeignKey(
         "InstitutionAlert",
         on_delete=models.SET_NULL,

@@ -142,7 +142,14 @@ def _contract_for_request(request):
     if station is None:
         raise NotFound("This institution does not have an assigned sensor.")
 
-    contract = get_institution_contracts(institution).filter(station=station).first()
+    contract = next(
+        (
+            contract
+            for contract in get_institution_contracts(institution)
+            if contract.station_code == station.station_code
+        ),
+        None,
+    )
     if contract is None:
         raise NotFound("This institution does not have an assigned sensor.")
     return institution, contract

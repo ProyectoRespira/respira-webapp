@@ -617,6 +617,11 @@ class RawExportTests(InstitutionExportTestCase):
         """
         self.station.station_code = "RSP-DEMO-01"
         self.station.update_for_tests()
+        # The contract names its station by code, so it is the contract's
+        # code that has to be the demo one.
+        InstitutionContract.objects.filter(pk=self.contract.pk).update(
+            station_code="RSP-DEMO-01"
+        )
         self.login()
 
         response = self.client.get(

@@ -72,8 +72,8 @@ def remove_followers_of_hidden_stations(sender, impacts, **kwargs) -> None:
     SensorAlertState.objects.filter(station_code__in=codes).exclude(
         last_alerted_level=""
     ).update(last_alerted_level="", updated_at=now)
-    # By id as well as code: a rule's `station_code` stays blank until the
-    # backfill has run, while its `station` id is what the senders use today.
+    # By code, which is what a rule is keyed by since the station_code
+    # cutover; by id as well, for a rule left from before it without a code.
     InstitutionAlertRuleState.objects.filter(
         Q(rule__station_code__in=codes) | Q(rule__station_id__in=station_ids),
         is_firing=True,

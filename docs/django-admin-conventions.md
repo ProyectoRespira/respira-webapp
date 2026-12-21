@@ -11,7 +11,7 @@ Modules registered today, in `api/admin.py`:
 | ----------------- | --------------------- | --------------------------------------- |
 | `Regions`         | `ReadOnlyModelAdmin`  | dbt gold pipeline                       |
 | `Stations`        | `RoleBasedModelAdmin` | dbt gold pipeline (fields all read-only) |
-| `StationDetails`  | `StackedInline`       | backoffice — replaces the ops spreadsheet |
+| `StationDetails`  | `RoleBasedModelAdmin` | backoffice — replaces the ops spreadsheet |
 | `StationOverride` | `RoleBasedModelAdmin` | backoffice — replaces `station_status_seed.csv` |
 | `Contact`         | `RoleBasedModelAdmin` | backoffice — centralized contact list    |
 
@@ -96,44 +96,28 @@ Editable operational data (on/off toggles, contact metadata) belongs in
 admin-owned models such as `StationOverride` / `StationDetails` — not in the
 reflected pipeline tables.
 
-### Immutable parent with an editable inline
+### Records that point at a station
 
-`Stations` is a special case of the above: the table is dbt-managed, but
-`StationDetails` — which *is* backoffice-owned — is edited inline on the station
-page. **Django refuses to save inlines when the parent denies change
-permission**, so `StationsViewer` cannot extend `ReadOnlyModelAdmin`. It extends
-`RoleBasedModelAdmin` and reproduces the same immutability by other means:
+`StationDetails`, `InstitutionContract`, `InstitutionAlertRule`,
+`InstitutionAlert`, `PushBroadcast` and `ActionLog` point at a station by
+`station_code`, not by a foreign key to the dbt-managed `stations` (the
+`station_code` cutover, migrations `0038`/`0039`). Gold stops listing a station
+once it is private, and these records have to outlive that. So:
 
-```python
-@admin.register(Stations)
-class StationsViewer(RoleBasedModelAdmin):
-    # Every dbt-written column, so none of them can be edited.
-    readonly_fields = ("name", "region", "latitude", "longitude",
-                       "is_station_on", "is_pattern_station")
-    inlines = (StationDetailsInline,)
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        # "You may open this station to edit its details" — never its own fields.
-        return request.user.has_perm("api.change_stationdetails")
-```
-
-Two rules make this safe, and both must hold for any module following this
-pattern:
-
-1. **Every** field of the parent model is listed in `readonly_fields`. Django
-   ignores POSTed values for read-only fields, so a crafted request cannot
-   modify them.
-2. Change permission is keyed on the **child** model's permission, so the parent
-   never grants write access to itself. `add`/`delete` stay denied outright.
-
-Prefer plain `ReadOnlyModelAdmin` whenever the reflected model has no editable
-child; only reach for this pattern when an inline actually needs to be saved.
+- **No inlines on the station page.** There is no foreign key for an inline to
+  follow. `StationsViewer` is read-only for every role (its only writes are the
+  activate/deactivate actions, gated on `StationOverride`) and links to the
+  station's details and lists its contracts; each has its own page.
+- **Choose a station with `StationChoiceField`** (`api/forms.py`), through a
+  `StationReferenceModelForm`. Its options are every station in the catalog
+  (`respira_control.station_catalog`, public and private) and in gold, by name;
+  the value posted is the registry id and what is stored is the code. Unique
+  constraints on `station_code` are checked by that form and reported on the
+  station select.
+- **Name columns with `StationNameMixin`** (`api/admin.py`): a subquery on the
+  catalog and gold by code, sortable and searchable as `_station_name`. Filter
+  with `StationListFilter`. Never `station__name`: there is no relation to
+  traverse.
 
 ## Standard `ModelAdmin` attributes
 

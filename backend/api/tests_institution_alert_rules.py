@@ -515,18 +515,22 @@ class AlertRuleFormTests(TestCase):
         self.assertEqual(rule.station, self.station)
 
     def test_the_picker_offers_only_the_contracted_sensor(self):
-        # What the operator sees: one institution, one sensor. The queryset is
+        # What the operator sees: one institution, one sensor. The choices are
         # also what a posted value is validated against.
         Stations.seed_for_tests(name="Otra", region=self.region, station_code="RSP-002")
         form = InstitutionAlertRuleForm(self._data())
-        self.assertEqual(list(form.fields["station"].queryset), [self.station])
+        offered = [value for value, _ in form.fields["station"].choices if value]
+        self.assertEqual(offered, [self.station.pk])
 
     def test_the_picker_is_empty_until_an_institution_is_chosen(self):
         # An empty list says "pick an institution first" rather than inviting a
         # choice that would have to be rejected.
-        self.assertEqual(
-            list(InstitutionAlertRuleForm().fields["station"].queryset), []
-        )
+        offered = [
+            value
+            for value, _ in InstitutionAlertRuleForm().fields["station"].choices
+            if value
+        ]
+        self.assertEqual(offered, [])
 
     def test_another_institutions_sensor_is_rejected(self):
         # The narrowing is enforcement, not only presentation: forcing a
