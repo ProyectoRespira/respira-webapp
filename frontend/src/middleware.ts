@@ -21,4 +21,38 @@ const localeMiddleware = defineMiddleware((context, next) => {
   return next();
 });
 
-export const onRequest = sequence(localeMiddleware, astroFormsMiddleware());
+// The institutional pages are rendered per session: the dashboard's HTML
+// already carries the institution's data. No cache may keep them, shared or
+// the browser's own (back/forward cache included), so a logged-out browser has
+// nothing private left to go back to (#355). The API sets the same headers on
+// its side (backend/backend/private_responses.py).
+const privatePagesMiddleware = defineMiddleware(async (context, next) => {
+  const response = await next();
+  if (!context.url.pathname.startsWith("/institucion")) {
+    return response;
+  }
+  const markPrivate = (headers: Headers) => {
+    headers.set("Cache-Control", "private, no-store");
+    headers.append("Vary", "Cookie");
+  };
+  try {
+    // In place, so whatever Astro attached to the response (cookies) stays.
+    markPrivate(response.headers);
+    return response;
+  } catch {
+    // A response built by `Response.redirect()` has immutable headers.
+    const headers = new Headers(response.headers);
+    markPrivate(headers);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+});
+
+export const onRequest = sequence(
+  localeMiddleware,
+  privatePagesMiddleware,
+  astroFormsMiddleware(),
+);
