@@ -5,9 +5,9 @@ They used to be ``settings.MADES_PM_LIMITS``. What has to hold now:
 * migration 0032 seeds the values of MADES Resolución 259/2015, so ``/me``
   serves them the moment the table exists;
 * an edit in the admin reaches ``/me`` with the same JSON shape — whole
-  numbers as integers, unconfirmed limits as ``null``;
+  numbers as integers, a blank limit (none set) as ``null``;
 * the table is a singleton: no second row, no delete, from the admin or not;
-* a missing row degrades to every limit unconfirmed instead of a 500.
+* a missing row degrades to every limit ``null`` instead of a 500.
 """
 
 from datetime import date
@@ -100,7 +100,7 @@ class SeededLimitsTests(MadesLimitsMeTestCase):
 
 
 class MissingRowTests(MadesLimitsMeTestCase):
-    def test_me_serves_every_limit_as_unconfirmed_without_the_row(self):
+    def test_me_serves_every_limit_as_null_without_the_row(self):
         MadesPmLimits.objects.all().delete()
 
         with self.assertLogs("api.models", level="WARNING"):
@@ -177,7 +177,10 @@ class MadesLimitsAdminTests(MadesLimitsMeTestCase):
         response = self.client.get(self.change_url)
 
         self.assertContains(response, "Resolución 259/2015")
-        self.assertContains(response, "A confirmar")
+        # A blank limit means "none set" (#347): the old "A confirmar" wording,
+        # still in the model's help_text, must not reach the operator.
+        self.assertContains(response, "Sin límite MADES")
+        self.assertNotContains(response, "A confirmar")
 
     def test_the_changelist_opens_the_single_row(self):
         response = self.client.get(reverse("admin:api_madespmlimits_changelist"))

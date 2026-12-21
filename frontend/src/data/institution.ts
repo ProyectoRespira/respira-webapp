@@ -120,8 +120,9 @@ export type Institution = {
   /**
    * The MADES reference limits for particles (#333), in µg/m³. Absent on an
    * older backend, which hides every block that compares against them; a
-   * `null` value inside means the limit is not confirmed yet and is shown as
-   * such, never replaced by a number of our own.
+   * `null` value inside means MADES sets no such limit (Res. 259/2015 has no
+   * annual one for PM10) and is shown as "Sin límite MADES", never replaced
+   * by a number of our own.
    */
   limits?: ParticleLimits;
   /**

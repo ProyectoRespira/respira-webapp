@@ -26,6 +26,7 @@ from .forms import (
     InstitutionContractForm,
     InstitutionForm,
     InstitutionTypeForm,
+    MadesPmLimitsForm,
     PushBroadcastForm,
     StationDetailsForm,
     StationReferenceInlineFormSet,
@@ -1906,17 +1907,20 @@ class MadesPmLimitsAdmin(RoleBasedModelAdmin):
     A settings screen, like ``PushNotificationWindowAdmin``: the changelist
     opens the single row, a second row cannot be added and the row cannot be
     deleted. Deleting is not a way to "clear" the limits — blanking a field is
-    — and without the row every limit reads as unconfirmed.
+    — and without the row every limit is served as ``null``.
 
-    Should the row go missing anyway (deleted from a shell), "add" comes back
-    so the page can recreate it; until then the panel shows every limit as
-    "A confirmar" (see ``MadesPmLimits.current_payload``).
+    A blank limit means the resolution sets none (#347): the panel shows "Sin
+    límite MADES" and compares nothing against it. Should the row go missing
+    (deleted from a shell), "add" comes back so the page can recreate it;
+    until then the panel shows every limit that way (see
+    ``MadesPmLimits.current_payload``).
 
     Not in the role matrix (``accounts.permissions``), so only superadmins see
     it: a wrong limit tells an institution it is within the norm when it may
     not be, which makes this a narrower edit than the institution data.
     """
 
+    form = MadesPmLimitsForm
     list_display = ("__str__", "pm25_h24", "pm25_annual", "pm10_h24", "pm10_annual")
     readonly_fields = ("updated_at",)
     fieldsets = (
@@ -1931,10 +1935,10 @@ class MadesPmLimitsAdmin(RoleBasedModelAdmin):
                     "Reference limits from MADES, Resolución 259/2015. The "
                     'institutional panel draws its "frente al límite MADES" '
                     "cards and chart lines from these and picks up a change on "
-                    "its next load. Leave a field blank when the resolution "
-                    "sets no value for it (PM10 has no annual limit) or while "
-                    'MADES has not confirmed it: the panel shows "A confirmar". '
-                    "Never type in an estimate."
+                    "its next load. Leave a field blank only when the "
+                    "resolution sets no limit for it (PM10 has no annual one): "
+                    'the panel shows "Sin límite MADES" and compares nothing '
+                    "against it. Never type in an estimate."
                 ),
             },
         ),
@@ -1962,7 +1966,7 @@ class MadesPmLimitsAdmin(RoleBasedModelAdmin):
         return super().has_add_permission(request)
 
     def has_delete_permission(self, request, obj=None):
-        """Never: a blank field is how a limit is marked unconfirmed."""
+        """Never: a blank field is how a limit is marked as not set."""
         return False
 
 

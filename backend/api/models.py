@@ -1996,9 +1996,11 @@ class PushNotificationWindow(models.Model):
         return local >= self.start_time or local < self.end_time
 
 
-# Help text shared by the four limit fields, so the admin form tells the
-# operator the same two things on each one: where the number comes from, and
-# what leaving it blank does on the panel.
+# Help text shared by the four limit fields, as migration 0032 froze it. Its
+# "A confirmar" predates #347, which made a blank limit mean "no MADES limit";
+# the admin shows ``forms.MADES_LIMIT_HELP`` instead, so rewording this one
+# would only cost a migration. Fold the new wording in with the next migration
+# that touches this model.
 _MADES_LIMIT_HELP = (
     "µg/m³, per MADES Resolución 259/2015. Leave blank while the value is not "
     'confirmed: the panel then shows "A confirmar" instead of a number.'
@@ -2098,7 +2100,7 @@ class MadesPmLimits(models.Model):
         """The limits as the API serves them, in one query.
 
         A missing row (deleted from a shell; the admin refuses to) answers with
-        every limit ``null`` — "a confirmar" on the panel — rather than a 500
+        every limit ``null`` — "Sin límite MADES" on the panel — rather than a 500
         or a recreated row. Recreating would have to invent the values: the
         seeded ones may be exactly what staff had since corrected, and a stale
         limit shown as fact is the one outcome this model exists to avoid. The

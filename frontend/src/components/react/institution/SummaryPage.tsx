@@ -262,7 +262,7 @@ function MadesRow({
     average == null
       ? { label: copy.madesNoData, bg: "#EFEAE6" }
       : h24 == null
-        ? { label: copy.madesPending, bg: "#EFEAE6" }
+        ? { label: copy.madesNoLimit, bg: "#EFEAE6" }
         : average <= h24
           ? { label: copy.madesWithin, bg: "#E3F8DF" }
           : { label: copy.madesOver, bg: "#FBDADB" };
@@ -311,7 +311,7 @@ function MadesRow({
       <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-[12px] text-[#3E3A36]">
         <span>
           {h24 == null
-            ? copy.madesSharePending
+            ? copy.madesShareNoLimit
             : average != null
               ? format(copy.madesShare, {
                   pct: Math.round((average / h24) * 100),
@@ -321,9 +321,7 @@ function MadesRow({
         <span>
           {copy.madesLimit24h}{" "}
           <b>
-            {h24 != null
-              ? formatNumber(h24, 0, lang) + unit
-              : copy.limitPending}
+            {h24 != null ? formatNumber(h24, 0, lang) + unit : copy.limitNone}
           </b>
         </span>
         <span>
@@ -331,7 +329,7 @@ function MadesRow({
           <b>
             {limit.annual != null
               ? formatNumber(limit.annual, 0, lang) + unit
-              : copy.limitPending}
+              : copy.limitNone}
           </b>
         </span>
       </div>
@@ -386,7 +384,7 @@ function WeekCard({
   const overText = !limits
     ? null
     : h25 == null && h10 == null
-      ? copy.weekLimitsPending
+      ? copy.weekNoLimits
       : daysOver === 1
         ? copy.weekDaysOverOne
         : format(copy.weekDaysOver, { count: daysOver });
