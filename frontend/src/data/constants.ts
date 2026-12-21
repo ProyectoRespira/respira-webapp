@@ -15,6 +15,20 @@ export const AQI_COLORS: string[] = [
   "#98334F",
 ];
 
+/**
+ * The fills of the public AQI scale: the bar under a station's reading
+ * (`Slider.tsx`) and the level cards, i.e. Tailwind's `aqi.*.dark`. The
+ * institution panel draws its bands with these too, so both read the same.
+ */
+export const AQI_SCALE_COLORS = [
+  "#AFFAAF",
+  "#FFE663",
+  "#F9A756",
+  "#ED3939",
+  "#8F3F97",
+  "#7E0023",
+] as const;
+
 export const EXCLUDED_STATIONS: number[] = [101];
 
 export const MAP_FALLBACK = {

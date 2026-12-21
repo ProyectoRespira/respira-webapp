@@ -13,6 +13,7 @@
 // literal word-for-word carry-over.
 
 import { DEFAULT_LANG, type Lang } from "./config";
+import { ui } from "./ui";
 
 const es = {
   // --- Shell ---------------------------------------------------------------
@@ -287,7 +288,9 @@ const es = {
   // --- Panel by pages (Dirección 4: #338, #329, #328) -----------------------
   // One block for the whole redesign, so it merges as one hunk. Keys ending in
   // a digit are a level: 0–5 for the six AQI bands, 0–3 for the four particle
-  // levels (good, moderate, sensitive, unhealthy). `Industria` / `Colegio`
+  // levels (good, moderate, sensitive, unhealthy). The level names come from
+  // the public site's dictionary (`aqi.*.title` in `ui.ts`), so the panel and
+  // the public scale always say the same thing. `Industria` / `Colegio`
   // follow `institution_type`.
   navLabel: "Secciones",
   navSummary: "Resumen",
@@ -302,18 +305,12 @@ const es = {
   roleAdmin: "Administrador",
   roleMember: "Miembro · solo lectura",
 
-  aqiLevel0: "Aire bueno",
-  aqiLevel1: "Aire moderado",
-  aqiLevel2: "Dañino para grupos sensibles",
-  aqiLevel3: "Aire dañino",
-  aqiLevel4: "Aire muy dañino",
-  aqiLevel5: "Aire peligroso",
-  aqiBand0: "Bueno",
-  aqiBand1: "Moderado",
-  aqiBand2: "Sensibles",
-  aqiBand3: "Dañino",
-  aqiBand4: "Muy dañino",
-  aqiBand5: "Peligroso",
+  aqiLevel0: ui.es["aqi.good.title"],
+  aqiLevel1: ui.es["aqi.moderate.title"],
+  aqiLevel2: ui.es["aqi.unhealthySensitive.title"],
+  aqiLevel3: ui.es["aqi.unhealthy.title"],
+  aqiLevel4: ui.es["aqi.veryUnhealthy.title"],
+  aqiLevel5: ui.es["aqi.hazardous.title"],
   aqiScaleLabel: "AQI {aqi}: {level}, en una escala de seis niveles.",
   heroIndustria0: "Sin medidas especiales hoy.",
   heroIndustria1: "Personal sensible: limitar esfuerzos largos al aire libre.",
@@ -405,10 +402,10 @@ const es = {
   pm10Why: "Irritan ojos, nariz y garganta, y pueden empeorar alergias y asma.",
   particleSource:
     "Límites: MADES, Resolución 259/2015. Colores: escala AQI de la EPA.",
-  particleLevel0: "Bueno",
-  particleLevel1: "Moderado",
-  particleLevel2: "Dañino para sensibles",
-  particleLevel3: "Dañino",
+  particleLevel0: ui.es["aqi.good.title"],
+  particleLevel1: ui.es["aqi.moderate.title"],
+  particleLevel2: ui.es["aqi.unhealthySensitive.title"],
+  particleLevel3: ui.es["aqi.unhealthy.title"],
   pm25Range0: "0 a 12 µg/m³",
   pm25Range1: "12 a 35",
   pm25Range2: "35 a 55",
@@ -891,18 +888,12 @@ const en: Translation = {
   roleAdmin: "Administrator",
   roleMember: "Member · read-only",
 
-  aqiLevel0: "Good air",
-  aqiLevel1: "Moderate air",
-  aqiLevel2: "Unhealthy for sensitive groups",
-  aqiLevel3: "Unhealthy air",
-  aqiLevel4: "Very unhealthy air",
-  aqiLevel5: "Hazardous air",
-  aqiBand0: "Good",
-  aqiBand1: "Moderate",
-  aqiBand2: "Sensitive",
-  aqiBand3: "Unhealthy",
-  aqiBand4: "Very unhealthy",
-  aqiBand5: "Hazardous",
+  aqiLevel0: ui.en["aqi.good.title"],
+  aqiLevel1: ui.en["aqi.moderate.title"],
+  aqiLevel2: ui.en["aqi.unhealthySensitive.title"],
+  aqiLevel3: ui.en["aqi.unhealthy.title"],
+  aqiLevel4: ui.en["aqi.veryUnhealthy.title"],
+  aqiLevel5: ui.en["aqi.hazardous.title"],
   aqiScaleLabel: "AQI {aqi}: {level}, on a six-level scale.",
   heroIndustria0: "No special measures today.",
   heroIndustria1: "Sensitive staff: limit long outdoor exertion.",
@@ -987,10 +978,10 @@ const en: Translation = {
     "They irritate the eyes, nose and throat, and can make allergies and asthma worse.",
   particleSource:
     "Limits: MADES, Resolution 259/2015. Colours: the EPA AQI scale.",
-  particleLevel0: "Good",
-  particleLevel1: "Moderate",
-  particleLevel2: "Unhealthy for sensitive groups",
-  particleLevel3: "Unhealthy",
+  particleLevel0: ui.en["aqi.good.title"],
+  particleLevel1: ui.en["aqi.moderate.title"],
+  particleLevel2: ui.en["aqi.unhealthySensitive.title"],
+  particleLevel3: ui.en["aqi.unhealthy.title"],
   pm25Range0: "0 to 12 µg/m³",
   pm25Range1: "12 to 35",
   pm25Range2: "35 to 55",
@@ -1459,18 +1450,12 @@ const pt: Translation = {
   roleAdmin: "Administrador",
   roleMember: "Membro · somente leitura",
 
-  aqiLevel0: "Ar bom",
-  aqiLevel1: "Ar moderado",
-  aqiLevel2: "Prejudicial para grupos sensíveis",
-  aqiLevel3: "Ar prejudicial",
-  aqiLevel4: "Ar muito prejudicial",
-  aqiLevel5: "Ar perigoso",
-  aqiBand0: "Bom",
-  aqiBand1: "Moderado",
-  aqiBand2: "Sensíveis",
-  aqiBand3: "Prejudicial",
-  aqiBand4: "Muito prejudicial",
-  aqiBand5: "Perigoso",
+  aqiLevel0: ui.pt["aqi.good.title"],
+  aqiLevel1: ui.pt["aqi.moderate.title"],
+  aqiLevel2: ui.pt["aqi.unhealthySensitive.title"],
+  aqiLevel3: ui.pt["aqi.unhealthy.title"],
+  aqiLevel4: ui.pt["aqi.veryUnhealthy.title"],
+  aqiLevel5: ui.pt["aqi.hazardous.title"],
   aqiScaleLabel: "AQI {aqi}: {level}, numa escala de seis níveis.",
   heroIndustria0: "Sem medidas especiais hoje.",
   heroIndustria1: "Pessoal sensível: limitar esforços longos ao ar livre.",
@@ -1556,10 +1541,10 @@ const pt: Translation = {
   pm10Why: "Irritam olhos, nariz e garganta, e podem piorar alergias e asma.",
   particleSource:
     "Limites: MADES, Resolução 259/2015. Cores: escala AQI da EPA.",
-  particleLevel0: "Bom",
-  particleLevel1: "Moderado",
-  particleLevel2: "Prejudicial para sensíveis",
-  particleLevel3: "Prejudicial",
+  particleLevel0: ui.pt["aqi.good.title"],
+  particleLevel1: ui.pt["aqi.moderate.title"],
+  particleLevel2: ui.pt["aqi.unhealthySensitive.title"],
+  particleLevel3: ui.pt["aqi.unhealthy.title"],
   pm25Range0: "0 a 12 µg/m³",
   pm25Range1: "12 a 35",
   pm25Range2: "35 a 55",

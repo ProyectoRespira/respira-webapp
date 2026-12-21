@@ -45,9 +45,8 @@ const PARTICLE_LABEL: Record<Particle, string> = {
   pm10: "PM10",
 };
 
-const BAND_LABELS = [0, 1, 2, 3, 4, 5].map(
-  (band) => `aqiBand${band}` as InstitutionCopyKey,
-);
+/** The AQI values between bands, labelled under the bar like the public one. */
+const BAND_BOUNDS = [50, 100, 150, 200, 300];
 
 /**
  * Resumen (#338, #329): the reading of the day and how particles compare with
@@ -210,7 +209,7 @@ function AqiHero({
         className="relative pt-1.5"
       >
         <div className="grid h-[14px] grid-cols-6 overflow-hidden rounded-[10px] border-2 border-[#1B1B1A]">
-          {["#6FCF6A", ...AQI_SCALE.slice(1)].map((color) => (
+          {AQI_SCALE.map((color) => (
             <span key={color} style={{ backgroundColor: color }} />
           ))}
         </div>
@@ -220,16 +219,15 @@ function AqiHero({
         />
         <div
           aria-hidden="true"
-          className="grid grid-cols-6 pt-1 text-[11px] font-bold"
+          className="relative h-5 pt-1 text-[11px] font-bold"
         >
-          {BAND_LABELS.map((key, index) => (
+          {BAND_BOUNDS.map((bound, index) => (
             <span
-              key={key}
-              className={`${index === 5 ? "text-right" : index === 0 ? "" : "text-center"} ${
-                index > 0 && index < 5 ? "invisible sm:visible" : ""
-              }`}
+              key={bound}
+              className="absolute -translate-x-1/2"
+              style={{ left: `${((index + 1) / 6) * 100}%` }}
             >
-              {copy[key]}
+              {bound}
             </span>
           ))}
         </div>
@@ -482,7 +480,8 @@ function WeekCard({
         <span className="inline-flex items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="h-3 w-3 rounded-[3px] border-2 border-[#1B1B1A] bg-[#6FCF6A]"
+            className="h-3 w-3 rounded-[3px] border-2 border-[#1B1B1A]"
+            style={{ backgroundColor: LEVEL_COLORS[0] }}
           />
           {copy.weekLegendPm25}
         </span>
