@@ -438,7 +438,9 @@ def notify_followers(
 
     tokens = _tokens_following(station.station_code)
     if not tokens:
-        logger.info("No registered tokens follow %s", station.station_code)
+        # By id rather than code: institutional rules call this for sensors
+        # that may be private, and INFO records reach GlitchTip breadcrumbs (#355).
+        logger.info("No registered tokens follow station %s", station.pk)
         return delivery
 
     for start in range(0, len(tokens), EXPO_BATCH_SIZE):
@@ -1038,7 +1040,9 @@ def send_institution_alerts(dry_run: bool = False) -> SendResult:
         except requests.RequestException as error:
             # One rule's delivery failing must not stop the others, and the
             # state is deliberately left untouched so the next run retries it.
-            message = f"rule {rule.id} ({station.station_code}): {error}"
+            # The station by id, never by code: an institution's sensor may be
+            # private, and these messages reach logs and command output (#355).
+            message = f"rule {rule.id} (station {station.pk}): {error}"
             logger.error("Institution alert delivery failed for %s", message)
             result.errors.append(message)
             continue
@@ -1047,7 +1051,7 @@ def send_institution_alerts(dry_run: bool = False) -> SendResult:
 
         if not delivery.delivered:
             message = (
-                f"rule {rule.id} ({station.station_code}): "
+                f"rule {rule.id} (station {station.pk}): "
                 f"{delivery.retriable_failures} message(s) rejected, none "
                 "accepted; will retry"
             )

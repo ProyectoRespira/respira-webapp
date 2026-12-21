@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 from pathlib import Path
 from typing import Any
 
-from .telemetry import initialize_glitchtip
+from .telemetry import initialize_glitchtip, install_log_redaction
 
 load_dotenv()
 
@@ -77,6 +77,9 @@ initialize_glitchtip(
     environment=os.getenv("GLITCHTIP_ENVIRONMENT", "").strip(),
     release=os.getenv("GLITCHTIP_RELEASE", "").strip(),
 )
+# Emails and credentials are redacted from every log record, whichever logger
+# writes it and wherever it ends up (stderr, GlitchTip). See backend.telemetry.
+install_log_redaction()
 
 _default_allowed_hosts = [
     "127.0.0.1",
