@@ -226,6 +226,7 @@ Enables Django's email password-reset flow when SMTP is configured. In dev
 | `BACKEND_INSTITUTION_PASSWORD_RESET_URL` | No | `/institucion/restablecer-clave` | `backend/backend/settings.py` | Where the institutional reset email points. A path by default, so scheme and host come from the request and the link resolves per environment; an absolute URL overrides that, for a deployment where the site and the API are on different origins. |
 | `BACKEND_PASSWORD_RESET_THROTTLE` | No | `10/hour` | `backend/backend/settings.py` | DRF rate for `POST /api/institution/password-reset/`, per client IP. This endpoint sends mail to an address the caller chose, so the rate is what stops it being used to flood an inbox. |
 | `BACKEND_PASSWORD_RESET_CONFIRM_THROTTLE` | No | `30/hour` | `backend/backend/settings.py` | DRF rate for `POST /api/institution/password-reset/confirm/`, per client IP. Looser than the request above — a visitor may need several tries to satisfy the password rules — but still bounds token guessing. |
+| `BACKEND_ACCOUNT_ACTIVATION_THROTTLE` | No | `10/hour` | `backend/backend/settings.py` | DRF rate for `POST /api/auth/activate/`, per client IP. Same reasoning as the reset request: it mails an address the caller chose. Its own bucket, so asking for one kind of link does not spend the other's budget. |
 
 ---
 

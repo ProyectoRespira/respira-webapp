@@ -40,6 +40,7 @@ from rest_framework.views import APIView
 
 from .background import run_after_response
 from .models import Institution, get_institution_for_user
+from .openapi import THROTTLED, VALIDATION_ERROR
 from .throttling import ClientIPScopedRateThrottle
 
 logger = logging.getLogger(__name__)
@@ -251,10 +252,12 @@ class InstitutionActivateView(APIView):
             "sent otherwise, and no account is "
             "ever created here. Always answers 204, whether or not anything "
             "was sent, so the endpoint cannot be used to find out which "
-            "addresses are registered. Rate limited per client IP."
+            "addresses are registered. Rate limited per client IP.\n\n"
+            "The link opens the reset page in create mode; the password is "
+            "then set with `POST /api/institution/password-reset/confirm/`."
         ),
         request=InstitutionActivateSerializer,
-        responses={204: None},
+        responses={204: None, 400: VALIDATION_ERROR, 429: THROTTLED},
     )
     def post(self, request, *args, **kwargs):
         serializer = InstitutionActivateSerializer(data=request.data)

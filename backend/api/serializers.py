@@ -431,11 +431,29 @@ class InstitutionSerializer(serializers.ModelSerializer):
             "list when it has one, otherwise its type's. Never empty."
         )
     )
-    contract = serializers.SerializerMethodField()
-    contracts = serializers.SerializerMethodField()
-    role = serializers.SerializerMethodField()
-    user = serializers.SerializerMethodField()
-    limits = serializers.SerializerMethodField()
+    contract = serializers.SerializerMethodField(
+        help_text=(
+            "The first entry of `contracts`, kept for single-sensor clients. "
+            "Null when the institution has no contract."
+        )
+    )
+    contracts = serializers.SerializerMethodField(
+        help_text="Every sensor the institution leases, ordered by station name."
+    )
+    role = serializers.SerializerMethodField(
+        help_text=(
+            "The caller's role in this institution: `admin` may write to the "
+            "panel, `member` only reads it."
+        )
+    )
+    user = serializers.SerializerMethodField(
+        help_text="The logged-in caller, for the panel's user card."
+    )
+    limits = serializers.SerializerMethodField(
+        help_text=(
+            "MADES PM reference limits (µg/m³). A `null` limit is not confirmed yet."
+        )
+    )
 
     class Meta:
         model = Institution
@@ -458,9 +476,6 @@ class InstitutionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    @extend_schema_field(
-        serializers.ChoiceField(choices=InstitutionRole.choices, allow_null=True)
-    )
     def get_institution_type(self, obj) -> str:
         """The code, kept a flat string as it was when the type was free text."""
         kind = obj.institution_type
@@ -474,6 +489,9 @@ class InstitutionSerializer(serializers.ModelSerializer):
     def get_sections(self, obj):
         return obj.panel_sections()
 
+    @extend_schema_field(
+        serializers.ChoiceField(choices=InstitutionRole.choices, allow_null=True)
+    )
     def get_role(self, obj):
         """The *caller's* role in this institution, not a property of it.
 

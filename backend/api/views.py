@@ -26,8 +26,9 @@ from drf_spectacular.utils import (
     OpenApiResponse,
     extend_schema,
     extend_schema_view,
+    inline_serializer,
 )
-from rest_framework import generics, mixins, status
+from rest_framework import generics, mixins, serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
@@ -76,6 +77,14 @@ from .models import (
     station_details_for,
 )
 from .mobile_auth import SESSION_AUTHENTICATION_CLASSES, TokenOrSessionMixin
+from .openapi import (
+    FORBIDDEN,
+    FORBIDDEN_ADMIN_ONLY,
+    NO_SENSOR,
+    THROTTLED,
+    VALIDATION_ERROR,
+    ErrorDetailSerializer,
+)
 from .pagination import StandardResultsSetPagination
 from .permissions import (
     IsAdminRole,
@@ -550,6 +559,41 @@ class NearestRegionView(generics.GenericAPIView):
 class NearestStationView(generics.GenericAPIView):
     http_method_names = ["get"]
 
+    @extend_schema(
+        summary="Find the active station nearest to a point",
+        parameters=[
+            OpenApiParameter(
+                name="lat",
+                type=OpenApiTypes.FLOAT,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description="Latitude, in [-90, 90].",
+            ),
+            OpenApiParameter(
+                name="lon",
+                type=OpenApiTypes.FLOAT,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description="Longitude, in [-180, 180].",
+            ),
+        ],
+        responses={
+            200: inline_serializer(
+                name="NearestStation",
+                fields={
+                    "id": serializers.IntegerField(),
+                    "distance_km": serializers.FloatField(),
+                },
+            ),
+            400: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description="`lat` / `lon` missing, not numbers or out of range.",
+            ),
+            404: OpenApiResponse(
+                OpenApiTypes.OBJECT, description="No active station available."
+            ),
+        },
+    )
     def get(self, request, *args, **kwargs):
         lat, lon, err = _parse_lat_lon(request)
         if err is not None:
@@ -1181,6 +1225,71 @@ def _send_password_recovery_emails(
     invitations.invite_pending_users(form.cleaned_data["email"], links=links)
 
 
+INSTITUTION_EXAMPLE = {
+    "id": 3,
+    "legal_name": "Colegio San José S.A.",
+    "display_name": "Colegio San José",
+    "institution_type": "colegio",
+    "sections": ["resumen", "analisis", "bitacora", "alertas", "descargas"],
+    "contact_name": "María Benítez",
+    "contact_email": "contacto@colegio.example",
+    "contact_phone": "+595 21 000 000",
+    "address": "Av. España 1234",
+    "city": "Asunción",
+    "contract": {
+        "id": 5,
+        "station": 42,
+        "station_name": "Colegio San José",
+        "contract_status": "active",
+        "start_date": "2026-03-01",
+        "end_date": None,
+        "monthly_fee": None,
+        "signed_contract_url": "",
+    },
+    "contracts": [
+        {
+            "id": 5,
+            "station": 42,
+            "station_name": "Colegio San José",
+            "contract_status": "active",
+            "start_date": "2026-03-01",
+            "end_date": None,
+            "monthly_fee": None,
+            "signed_contract_url": "",
+        }
+    ],
+    "role": "admin",
+    "user": {"email": "direccion@colegio.example", "full_name": "Ana Gómez"},
+    "limits": {
+        "pm25": {"h24": 30, "annual": 15},
+        "pm10": {"h24": 150, "annual": None},
+    },
+}
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List the caller's institution",
+        description=(
+            "A one-element list holding the caller's own institution, in the "
+            "same shape as `me` (which is what the panel calls)."
+        ),
+        responses={200: InstitutionSerializer(many=True), 403: FORBIDDEN},
+    ),
+    retrieve=extend_schema(
+        summary="Retrieve the caller's institution by id",
+        description=(
+            "Same payload as `me`. Another institution's id is a 403, never its data."
+        ),
+        responses={
+            200: InstitutionSerializer,
+            403: FORBIDDEN,
+            404: OpenApiResponse(
+                ErrorDetailSerializer, description="No institution with that id."
+            ),
+        },
+    ),
+)
 @extend_schema(tags=["Institutional Dashboard"])
 class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
     """Self-service, read-only view of an institution's own dashboard data.
@@ -1243,6 +1352,17 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             "`institution_type` is the type's code (an empty string without "
             "one); the panel tailors its copy to `industria` and `colegio`."
         ),
+        responses={
+            200: OpenApiResponse(
+                InstitutionSerializer,
+                examples=[
+                    OpenApiExample(
+                        "School admin", value=INSTITUTION_EXAMPLE, response_only=True
+                    )
+                ],
+            ),
+            403: FORBIDDEN,
+        },
     )
     @action(detail=False, methods=["get"])
     def me(self, request, *args, **kwargs):
@@ -1288,7 +1408,11 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
                 ),
             )
         ],
-        responses=InstitutionDashboardSerializer,
+        responses={
+            200: InstitutionDashboardSerializer,
+            403: FORBIDDEN,
+            404: NO_SENSOR,
+        },
     )
     @action(detail=False, methods=["get"])
     def dashboard(self, request, *args, **kwargs):
@@ -1337,7 +1461,46 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
                 description="How far back the series reaches.",
             ),
         ],
-        responses=InstitutionReadingsSerializer,
+        responses={
+            200: OpenApiResponse(
+                InstitutionReadingsSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 24 hours (truncated)",
+                        value={
+                            "station": 42,
+                            "period": "24h",
+                            "readings": [
+                                {
+                                    "ts": "2026-11-17T09:00:00-03:00",
+                                    "pm25": 12.4,
+                                    "pm10": 20.1,
+                                },
+                                {
+                                    "ts": "2026-11-17T10:00:00-03:00",
+                                    "pm25": None,
+                                    "pm10": None,
+                                },
+                            ],
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description="Unknown `period`.",
+                examples=[
+                    OpenApiExample(
+                        "Bad period",
+                        value={"period": "Expected one of: 24h, 7d, 30d."},
+                        response_only=True,
+                    )
+                ],
+            ),
+            403: FORBIDDEN,
+            404: NO_SENSOR,
+        },
     )
     @action(detail=False, methods=["get"])
     def readings(self, request, *args, **kwargs):
@@ -1587,7 +1750,7 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
                 description="Limit the feed to one contracted sensor.",
             )
         ],
-        responses=InstitutionAlertSerializer(many=True),
+        responses={200: InstitutionAlertSerializer(many=True), 403: FORBIDDEN},
     )
     @action(detail=False, methods=["get"], serializer_class=InstitutionAlertSerializer)
     def alerts(self, request, *args, **kwargs):
@@ -1655,7 +1818,10 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
                 description="Limit the feed to one contracted sensor.",
             )
         ],
-        responses=InstitutionNotificationSerializer(many=True),
+        responses={
+            200: InstitutionNotificationSerializer(many=True),
+            403: FORBIDDEN,
+        },
     )
     @action(
         detail=False,
@@ -1705,8 +1871,38 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
 
     @extend_schema(
         summary="Log in to the institutional dashboard",
+        description=(
+            "Checks the credentials and starts a Django session. The response "
+            "sets the `sessionid` cookie and the `csrftoken` cookie; every "
+            "later unsafe request (POST) in the session must echo `csrftoken` "
+            "in the `X-CSRFToken` header. The body is the caller's institution, "
+            "the same payload as `me`.\n\n"
+            "Wrong credentials and inactive accounts are both a 400 with one "
+            "message. Valid credentials for an account with no institution "
+            "linked (e.g. backoffice staff) are a 403 and start no session. "
+            "Repeated failures lock the email + client IP pair out "
+            "(django-axes): until the cool-off ends even the right password "
+            "gets the same 400."
+        ),
         request=InstitutionLoginSerializer,
-        responses=InstitutionSerializer,
+        responses={
+            200: InstitutionSerializer,
+            400: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description="Invalid email or password.",
+                examples=[
+                    OpenApiExample(
+                        "Bad credentials",
+                        value={"non_field_errors": ["Invalid email or password."]},
+                        response_only=True,
+                    )
+                ],
+            ),
+            403: OpenApiResponse(
+                ErrorDetailSerializer,
+                description="The account has no institutional dashboard.",
+            ),
+        },
     )
     @action(
         detail=False,
@@ -1746,7 +1942,15 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             InstitutionSerializer(institution, context={"request": request}).data
         )
 
-    @extend_schema(summary="Log out of the institutional dashboard")
+    @extend_schema(
+        summary="Log out of the institutional dashboard",
+        description=(
+            "Ends the session. Needs the `X-CSRFToken` header like any other "
+            "POST made with a session."
+        ),
+        request=None,
+        responses={204: None, 403: FORBIDDEN},
+    )
     @action(
         detail=False,
         methods=["post"],
@@ -1769,7 +1973,7 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             "there is no password to reset."
         ),
         request=InstitutionPasswordResetSerializer,
-        responses={204: None},
+        responses={204: None, 400: VALIDATION_ERROR, 429: THROTTLED},
     )
     @action(
         detail=False,
@@ -1804,16 +2008,53 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
-        summary="Set a new password from a reset link",
+        summary="Set a new password from a reset or invitation link",
         description=(
             "Completes the password reset. `uid` and `token` are the values "
             "carried by the emailed link. Returns 400 when the link is "
             "expired, malformed, already used or belongs to an inactive "
             "account, and 400 with `new_password` errors when the password "
-            "does not satisfy the platform's password rules."
+            "does not satisfy the platform's password rules. "
+            "`new_password_codes` carries Django's validator codes "
+            "(`password_too_short`, `password_not_complex`, ...) so a client "
+            "can show its own translated copy.\n\n"
+            "The same endpoint sets the *first* password of an invited "
+            "dashboard user: the invitation email (and `POST "
+            "/api/auth/activate/`) sends a link with the same `uid` / `token` "
+            "pair. Once a password is set the link stops working. It does not "
+            "log the user in."
         ),
         request=InstitutionPasswordResetConfirmSerializer,
-        responses={204: None},
+        responses={
+            204: None,
+            400: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description="Unusable link, or a password the rules reject.",
+                examples=[
+                    OpenApiExample(
+                        "Expired or used link",
+                        value={
+                            "non_field_errors": [
+                                "This password reset link is invalid or has expired."
+                            ]
+                        },
+                        response_only=True,
+                    ),
+                    OpenApiExample(
+                        "Weak password",
+                        value={
+                            "new_password": [
+                                "This password is too short. It must contain at "
+                                "least 10 characters."
+                            ],
+                            "new_password_codes": ["password_too_short"],
+                        },
+                        response_only=True,
+                    ),
+                ],
+            ),
+            429: THROTTLED,
+        },
     )
     @action(
         detail=False,
@@ -1862,6 +2103,7 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
                 description="Limit the history to one contracted sensor.",
             )
         ],
+        responses={200: ActionLogSerializer(many=True), 403: FORBIDDEN},
     ),
     create=extend_schema(
         summary="Record an action taken by the caller's institution",
@@ -1875,6 +2117,40 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             "Only an `admin` of the institution may record actions; a "
             "`member` gets 403 here (and can still list them)."
         ),
+        examples=[
+            OpenApiExample(
+                "Action answering an alert",
+                value={
+                    "station": 42,
+                    "alert": 17,
+                    "note": "Se suspendieron las actividades al aire libre.",
+                },
+                request_only=True,
+            )
+        ],
+        responses={
+            201: ActionLogSerializer,
+            400: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description=(
+                    "Missing `note` / `station`, a station the institution "
+                    "does not hold, or an alert from another institution or "
+                    "station."
+                ),
+                examples=[
+                    OpenApiExample(
+                        "Foreign station",
+                        value={
+                            "station": [
+                                "This station is not assigned to your institution."
+                            ]
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+            403: FORBIDDEN_ADMIN_ONLY,
+        },
     ),
 )
 @extend_schema(tags=["Institutional Dashboard"])
