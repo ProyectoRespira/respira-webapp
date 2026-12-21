@@ -15,6 +15,7 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from .control_fixtures import publish_for_tests
 from .forms import PushBroadcastForm
 from .models import (
     DeviceFollower,
@@ -61,18 +62,21 @@ class BroadcastAudienceTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        publish_for_tests(self.station_a)
         self.station_b = Stations.seed_for_tests(
             name="Colegio — aula",
             region=self.region,
             station_code="RSP-002",
             is_station_on=True,
         )
+        publish_for_tests(self.station_b)
         self.unrelated = Stations.seed_for_tests(
             name="Otra institución",
             region=self.region,
             station_code="RSP-003",
             is_station_on=True,
         )
+        publish_for_tests(self.unrelated)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
         # Only `station_a` is under contract; `station_b` is deliberately left
         # out so institution scope is proven to follow contracts, not names.
@@ -155,6 +159,7 @@ class SendBroadcastTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        publish_for_tests(self.station)
 
     def _follower(self, installation_id, token):
         installation, _ = DeviceInstallation.register(installation_id, push_token=token)
@@ -407,6 +412,7 @@ class RecipientFieldRelevanceTests(TestCase):
         self.station = Stations.seed_for_tests(
             name="Colegio", region=region, station_code="RSP-001"
         )
+        publish_for_tests(self.station)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
         InstitutionContract.objects.create(
             institution=self.institution,
@@ -708,9 +714,11 @@ class SenderRefusesAnInvalidPairTests(TestCase):
         self.mine = Stations.seed_for_tests(
             name="Colegio", region=region, station_code="RSP-001"
         )
+        publish_for_tests(self.mine)
         self.theirs = Stations.seed_for_tests(
             name="FIUNA", region=region, station_code="RSP-003"
         )
+        publish_for_tests(self.theirs)
         self.institution = Institution.objects.create(legal_name="Colegio San José")
         InstitutionContract.objects.create(
             institution=self.institution,
@@ -818,6 +826,7 @@ class SendPageTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        publish_for_tests(self.station)
         installation, _ = DeviceInstallation.register(
             "8f14e45f-ceea-467e-bd97-1a2b3c4d5e6f", push_token="token-a"
         )

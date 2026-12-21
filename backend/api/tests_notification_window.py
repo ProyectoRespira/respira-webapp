@@ -23,6 +23,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from .control_fixtures import publish_for_tests
 from .models import (
     DeviceFollower,
     DeviceInstallation,
@@ -234,6 +235,8 @@ class SensorAlertsWindowTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         installation, _ = DeviceInstallation.register(
             INSTALLATION_ID, push_token="token-a"
         )
@@ -482,6 +485,8 @@ class InstitutionAlertsWindowTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         installation, _ = DeviceInstallation.register(
             INSTALLATION_ID, push_token="token-a"
         )
@@ -594,6 +599,8 @@ class CatchUpIgnoresWindowTests(TestCase):
             station_code="RSP-001",
             is_station_on=True,
         )
+        # Only public stations are notified about (see tests_private_followers).
+        publish_for_tests(self.station)
         StationReadingsGold.seed_for_tests(
             station=self.station, date_utc=timezone.now(), aqi_pm2_5=165
         )
