@@ -32,6 +32,7 @@ import {
   particleLevel,
   type Particle,
 } from "../../../utils/institution-readings";
+import type { Measure } from "../../../utils/institution-measures";
 import { EnvironmentCard } from "./EnvironmentCard";
 import type { PanelPage } from "./panel-pages";
 import { PanelCard, PanelNotice, PanelTitle } from "./panel-ui";
@@ -65,6 +66,7 @@ export function SummaryPage({
   alerts,
   pages,
   onNavigate,
+  onOpenMeasure,
   lang,
 }: {
   stationId: number;
@@ -80,10 +82,13 @@ export function SummaryPage({
    */
   pages: readonly PanelPage[];
   onNavigate: (page: PanelPage) => void;
+  /** Opens Análisis on one measure: the environment values and "La semana". */
+  onOpenMeasure: (measure: Measure) => void;
   lang: Lang;
 }) {
   const copy = useInstitutionCopy(lang);
   const week = useReadings(stationId, "7d");
+  const hasAnalysis = pages.includes("analisis");
   const particlesHidden =
     week.status === "unavailable" || week.status === "error";
 
@@ -123,14 +128,18 @@ export function SummaryPage({
         )}
       </section>
 
-      <EnvironmentCard stationId={stationId} lang={lang} />
+      <EnvironmentCard
+        stationId={stationId}
+        onOpen={hasAnalysis ? onOpenMeasure : undefined}
+        lang={lang}
+      />
 
       <div className="flex flex-wrap items-start gap-5">
         {!particlesHidden && (
           <WeekCard
             readings={week.status === "ready" ? week.readings : null}
             limits={limits}
-            onNavigate={pages.includes("analisis") ? onNavigate : undefined}
+            onNavigate={hasAnalysis ? () => onOpenMeasure("pm25") : undefined}
             copy={copy}
             lang={lang}
           />

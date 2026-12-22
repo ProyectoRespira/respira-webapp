@@ -1,82 +1,41 @@
-import {
-  ENVIRONMENT_METRICS,
-  type EnvironmentMetric,
-  type EnvironmentPoint,
-} from "../../../data/institution";
+import type { EnvironmentMetric } from "../../../data/institution";
 import type { Lang } from "../../../i18n/config";
+import { format, useInstitutionCopy } from "../../../i18n/institution";
 import {
-  format,
-  useInstitutionCopy,
-  type InstitutionCopyKey,
-} from "../../../i18n/institution";
+  ENVIRONMENT_MEASURES,
+  MEASURE_SPECS,
+  measureColor,
+  measureLevel,
+} from "../../../utils/institution-measures";
 import { formatNumber, formatStamp } from "../../../utils/institution-readings";
-import { PanelCard, PanelNotice, PanelTitle } from "./panel-ui";
+import { PanelNotice } from "./panel-ui";
 import { Skeleton } from "./ui";
 import { useEnvironment } from "./useEnvironment";
 
 type Copy = ReturnType<typeof useInstitutionCopy>;
 
-type MetricSpec = {
-  label: InstitutionCopyKey;
-  unit: (copy: Copy) => string;
-  meaning: InstitutionCopyKey;
-  decimals: number;
-  /** VOC and NOx: the index is not a concentration, and the card says so. */
-  isIndex?: boolean;
-};
-
-const METRICS: Record<EnvironmentMetric, MetricSpec> = {
-  co2: {
-    label: "environmentCo2",
-    unit: () => "ppm",
-    meaning: "environmentCo2Meaning",
-    decimals: 0,
-  },
-  voc_index: {
-    label: "environmentVoc",
-    unit: (copy) => copy.environmentIndexUnit,
-    meaning: "environmentVocMeaning",
-    decimals: 0,
-    isIndex: true,
-  },
-  nox_index: {
-    label: "environmentNox",
-    unit: (copy) => copy.environmentIndexUnit,
-    meaning: "environmentNoxMeaning",
-    decimals: 0,
-    isIndex: true,
-  },
-  temperature_c: {
-    label: "environmentTemperature",
-    unit: () => "°C",
-    meaning: "environmentTemperatureMeaning",
-    decimals: 1,
-  },
-  humidity: {
-    label: "environmentHumidity",
-    unit: () => "%",
-    meaning: "environmentHumidityMeaning",
-    decimals: 0,
-  },
-};
+// The latest hour counts as current for this long; older, the row says when
+// it was measured, so a sensor that stopped reporting does not pass for live.
+const STALE_AFTER_MS = 3 * 3_600_000;
 
 /**
  * "Ambiente" on the Resumen (#330): CO2, VOC, NOx, temperature and humidity
- * from the sensor's latest hour, one card each.
- *
- * Neutral on purpose. The reference ranges for these measures are not decided
- * yet, so no value is coloured, rated or compared with a threshold: each card
- * says what it measures and nothing about whether the number is good.
+ * from the sensor's latest hour, one button each, as in the design. Each
+ * shows its value with a dot and level on that measure's scale (public AQI
+ * palette) and opens Análisis on it. Where the institution has no Análisis
+ * page they are plain values.
  *
  * Shown only when the sensor has these readings — AirGradient sensors; the
  * FIUNA and MADES ones answer with no data — and only when the backend can
- * serve them. Otherwise the group is not drawn at all.
+ * serve them. Otherwise the row is not drawn at all.
  */
 export function EnvironmentCard({
   stationId,
+  onOpen,
   lang,
 }: {
   stationId: number;
+  onOpen: ((metric: EnvironmentMetric) => void) | undefined;
   lang: Lang;
 }) {
   const copy = useInstitutionCopy(lang);
@@ -84,92 +43,111 @@ export function EnvironmentCard({
 
   if (state.status === "unavailable") return null;
   if (state.status === "ready" && !state.environment.has_data) return null;
+  if (state.status === "error") {
+    return <PanelNotice title={copy.errorTitle} body={copy.errorBody} />;
+  }
 
   const latest =
     state.status === "ready" ? state.environment.latest : undefined;
+  const stale =
+    latest != null &&
+    Date.now() - new Date(latest.ts).getTime() > STALE_AFTER_MS;
 
   return (
-    <PanelCard labelledBy="panel-environment-title">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <PanelTitle id="panel-environment-title">
-          {copy.environmentTitle}
-        </PanelTitle>
-        {latest && (
-          <span className="text-[13px] text-[#4A4541]">
-            {format(copy.environmentUpdated, { stamp: formatStamp(latest.ts) })}
-          </span>
-        )}
-      </div>
-      <p className="m-0 text-[13px] text-[#4A4541]">
-        {copy.environmentSubtitle}
-      </p>
-
-      {state.status === "error" ? (
-        <PanelNotice title={copy.errorTitle} body={copy.errorBody} />
-      ) : (
-        <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          {ENVIRONMENT_METRICS.map((metric) =>
-            latest ? (
-              <MetricTile
-                key={metric}
+    <section
+      aria-labelledby="panel-environment-title"
+      className="flex flex-col gap-2"
+    >
+      <h2 id="panel-environment-title" className="sr-only">
+        {copy.environmentTitle}
+      </h2>
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3 p-0">
+        {ENVIRONMENT_MEASURES.map((metric) => (
+          <li key={metric} className="min-w-0">
+            {latest ? (
+              <MetricButton
                 metric={metric}
-                point={latest}
+                value={latest[metric]}
+                onOpen={onOpen}
                 copy={copy}
                 lang={lang}
               />
             ) : (
-              <li key={metric}>
-                <Skeleton className="h-[148px] w-full" />
-              </li>
-            ),
-          )}
-        </ul>
+              <Skeleton className="h-[72px] w-full rounded-[14px]" />
+            )}
+          </li>
+        ))}
+      </ul>
+      {latest && stale && (
+        <p className="m-0 text-[12px] text-[#4A4541]">
+          {format(copy.measureLatest, { stamp: formatStamp(latest.ts) })}
+        </p>
       )}
-    </PanelCard>
+    </section>
   );
 }
 
-function MetricTile({
+function MetricButton({
   metric,
-  point,
+  value,
+  onOpen,
   copy,
   lang,
 }: {
   metric: EnvironmentMetric;
-  point: EnvironmentPoint;
+  value: number | null;
+  onOpen: ((metric: EnvironmentMetric) => void) | undefined;
   copy: Copy;
   lang: Lang;
 }) {
-  const spec = METRICS[metric];
-  const value = point[metric];
-  const unit = spec.unit(copy);
+  const spec = MEASURE_SPECS[metric];
+  const level = value != null ? spec.levels[measureLevel(metric, value)] : null;
 
-  return (
-    <li className="flex min-w-0 flex-col gap-1.5 rounded-[16px] bg-[#F7F4F1] px-4 py-3.5">
-      <span className="text-[14px] font-extrabold">{copy[spec.label]}</span>
-      {value != null ? (
-        <p className="m-0 flex flex-wrap items-baseline gap-x-1.5">
-          <span className="font-serif text-[26px] font-black leading-tight">
-            {formatNumber(value, spec.decimals, lang)}
+  const content = (
+    <>
+      <span
+        aria-hidden="true"
+        className="h-3 w-3 shrink-0 rounded-full border border-[#1B1B1A]"
+        style={{
+          backgroundColor:
+            value != null ? measureColor(metric, value) : "#EFEAE6",
+        }}
+      />
+      <span className="flex min-w-0 flex-col gap-px">
+        <span className="text-[12px] font-bold text-[#4A4541]">
+          {copy[spec.label]}
+        </span>
+        {value != null && level ? (
+          <span className="flex flex-wrap items-baseline gap-x-1">
+            <span className="font-serif text-[20px] font-black leading-tight">
+              {formatNumber(value, spec.decimals, lang)}
+            </span>
+            <span className="text-[11px] text-[#5C5752]">
+              {copy[spec.unit]} · {copy[level.name]}
+            </span>
           </span>
-          <span className="text-[12px] font-semibold text-[#4A4541]">
-            {unit}
+        ) : (
+          <span className="font-serif text-[20px] font-black leading-tight">
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">{copy.environmentNoValue}</span>
           </span>
-        </p>
-      ) : (
-        <p className="m-0 font-serif text-[26px] font-black leading-tight">
-          <span aria-hidden="true">—</span>
-          <span className="sr-only">{copy.environmentNoValue}</span>
-        </p>
-      )}
-      <p className="m-0 text-[12px] leading-snug text-[#3E3A36]">
-        {copy[spec.meaning]}
-      </p>
-      {spec.isIndex && (
-        <p className="m-0 text-[12px] font-semibold leading-snug text-[#3E3A36]">
-          {copy.environmentIndexNote}
-        </p>
-      )}
-    </li>
+        )}
+      </span>
+    </>
+  );
+
+  const box =
+    "flex min-h-[72px] w-full items-center gap-3 rounded-[14px] border-2 border-transparent bg-white px-3.5 py-3 text-left text-[#1B1B1A]";
+
+  return onOpen ? (
+    <button
+      type="button"
+      onClick={() => onOpen(metric)}
+      className={`${box} hover:border-[#1B1B1A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B1B1A]`}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={box}>{content}</div>
   );
 }

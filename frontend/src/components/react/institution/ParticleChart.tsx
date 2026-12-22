@@ -7,17 +7,19 @@ import {
   type InstitutionCopyKey,
 } from "../../../i18n/institution";
 import {
+  MEASURE_SPECS,
+  measureColor,
+  measureLevel,
+  type Measure,
+} from "../../../utils/institution-measures";
+import {
   EMPTY_CELL,
-  LEVEL_COLORS,
-  PARTICLE_SCALES,
   chartMax,
   formatDayLabel,
   formatHour,
   formatNumber,
   mean,
-  particleLevel,
   type HeatRow,
-  type Particle,
 } from "../../../utils/institution-readings";
 
 /** One bar: an hour, or a day's average on the 30-day view. */
@@ -30,11 +32,26 @@ export type ChartBar = {
 
 export type ChartTick = { index: number; label: string };
 
+/**
+ * A reference line across the bars, with its label. `value: null` keeps the
+ * label without a line: the particles say so when MADES sets no 24 h limit.
+ */
+export type ChartGuide = { value: number | null; label: string };
+
 const PLOT_HEIGHT = 280;
-const UNIT = "µg/m³";
+
+type Copy = ReturnType<typeof useInstitutionCopy>;
+
+/** A value's level name on its measure's scale. */
+const levelName = (copy: Copy, measure: Measure, value: number): string =>
+  copy[
+    MEASURE_SPECS[measure].levels[measureLevel(measure, value)]
+      .name as InstitutionCopyKey
+  ];
 
 /**
- * Bars over time with the MADES limit and the average drawn across (#329).
+ * Bars over time with a reference line (the MADES limit for the particles,
+ * a guide for CO2 and VOC) and the average drawn across (#329, #330).
  *
  * Plain elements rather than a chart library: the design is a column of
  * coloured bars, two reference lines and a tooltip, and owning the markup is
@@ -45,38 +62,37 @@ const UNIT = "µg/m³";
  * bars, announcing each one through a polite live region.
  */
 export function ParticleBars({
-  particle,
+  measure,
   label,
   title,
   bars,
   ticks,
-  limit,
+  guide,
   lang,
 }: {
-  particle: Particle;
+  measure: Measure;
   label: string;
   title: string;
   bars: ChartBar[];
   ticks: ChartTick[];
-  /**
-   * The MADES 24 h limit: a number draws the line, `null` (MADES sets no
-   * such limit) says so in the label without a line, `undefined` (no limits
-   * from the backend) omits it.
-   */
-  limit: number | null | undefined;
+  /** The reference line, or `undefined` for none (no label either). */
+  guide: ChartGuide | undefined;
   lang: Lang;
 }) {
   const copy = useInstitutionCopy(lang);
   const [hover, setHover] = useState<number | null>(null);
+  const spec = MEASURE_SPECS[measure];
+  const unit = copy[spec.unit];
+  const limit = guide?.value ?? null;
 
   const values = bars.map((bar) => bar.value);
-  const max = chartMax(particle, values, limit ?? null);
+  const max = chartMax(spec.minChartMax, values, limit);
   const average = mean(values);
   const peak = Math.max(
     0,
     ...values.filter((value): value is number => value != null),
   );
-  const decimals = PARTICLE_SCALES[particle].decimals;
+  const decimals = spec.decimals;
   const top = (value: number) =>
     PLOT_HEIGHT - (Math.min(value, max) / max) * PLOT_HEIGHT;
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((share) => max * share);
@@ -107,16 +123,14 @@ export function ParticleBars({
   };
 
   const hovered = hover != null && hover < n ? bars[hover] : null;
-  const hoveredLevel =
-    hovered?.value != null ? particleLevel(particle, hovered.value) : null;
   const describe = (bar: ChartBar) =>
     `${bar.when}: ${
       bar.value != null
-        ? `${formatNumber(bar.value, decimals, lang)} ${UNIT} · ${
-            copy[
-              `particleLevel${particleLevel(particle, bar.value)}` as InstitutionCopyKey
-            ]
-          }`
+        ? `${formatNumber(bar.value, decimals, lang)} ${unit} · ${levelName(
+            copy,
+            measure,
+            bar.value,
+          )}`
         : copy.chartNoReading
     }`;
 
@@ -145,6 +159,7 @@ export function ParticleBars({
           title,
           avg: average != null ? formatNumber(average, decimals, lang) : "—",
           max: formatNumber(peak, decimals, lang),
+          unit,
         })}
         onMouseMove={(event) => setHover(indexAt(event))}
         onMouseLeave={() => setHover(null)}
@@ -178,7 +193,7 @@ export function ParticleBars({
                     : `${Math.max(0.5, (Math.min(bar.value, max) / max) * 100)}%`,
                 backgroundColor:
                   bar.value != null
-                    ? LEVEL_COLORS[particleLevel(particle, bar.value)]
+                    ? measureColor(measure, bar.value)
                     : "transparent",
                 opacity: hover === null || hover === index ? 1 : 0.5,
               }}
@@ -193,15 +208,13 @@ export function ParticleBars({
             style={{ top: top(limit) }}
           />
         )}
-        {limit !== undefined && (
+        {guide && (
           <span
             aria-hidden="true"
             className="absolute left-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#DCE8F8] px-2 py-[3px] text-[11px] font-extrabold text-[#1F4A86]"
             style={{ top: limit != null ? top(limit) : 14 }}
           >
-            {limit != null
-              ? format(copy.chartLimit, { value: formatNumber(limit, 0, lang) })
-              : copy.chartNoLimit}
+            {guide.label}
           </span>
         )}
 
@@ -218,7 +231,7 @@ export function ParticleBars({
               style={{ top: top(average) }}
             >
               {format(copy.chartAverage, {
-                value: `${formatNumber(average, decimals, lang)} ${UNIT}`,
+                value: `${formatNumber(average, decimals, lang)} ${unit}`,
               })}
             </span>
           </>
@@ -239,16 +252,18 @@ export function ParticleBars({
             <span className="text-[12px] text-[#5C5752]">{hovered.when}</span>
             <span className="font-serif text-[19px] font-black">
               {hovered.value != null
-                ? `${formatNumber(hovered.value, decimals, lang)} ${UNIT}`
+                ? `${formatNumber(hovered.value, decimals, lang)} ${unit}`
                 : copy.chartNoReading}
             </span>
-            {hoveredLevel != null && (
+            {hovered.value != null && (
               <span className="inline-flex items-center gap-1.5 text-[12px] font-bold">
                 <span
                   className="h-2.5 w-2.5 rounded-[3px]"
-                  style={{ backgroundColor: LEVEL_COLORS[hoveredLevel] }}
+                  style={{
+                    backgroundColor: measureColor(measure, hovered.value),
+                  }}
                 />
-                {copy[`particleLevel${hoveredLevel}` as InstitutionCopyKey]}
+                {levelName(copy, measure, hovered.value)}
               </span>
             )}
           </div>
@@ -292,12 +307,12 @@ export function ParticleBars({
  * otherwise shrink below a tappable size.
  */
 export function ParticleHeatMap({
-  particle,
+  measure,
   label,
   rows,
   lang,
 }: {
-  particle: Particle;
+  measure: Measure;
   label: string;
   rows: HeatRow[];
   lang: Lang;
@@ -306,7 +321,8 @@ export function ParticleHeatMap({
   const [cursor, setCursor] = useState<{ row: number; hour: number } | null>(
     null,
   );
-  const decimals = PARTICLE_SCALES[particle].decimals;
+  const { decimals, unit: unitKey } = MEASURE_SPECS[measure];
+  const unit = copy[unitKey];
   const hourLabels = Array.from({ length: 24 }, (_, hour) =>
     hour % 6 === 0 ? `${hour} h` : hour === 23 ? "23" : "",
   );
@@ -315,11 +331,11 @@ export function ParticleHeatMap({
     const value = rows[rowIndex].cells[hour];
     return `${formatDayLabel(rows[rowIndex].ts, lang)} · ${formatHour(hour)}: ${
       value != null
-        ? `${formatNumber(value, decimals, lang)} ${UNIT} · ${
-            copy[
-              `particleLevel${particleLevel(particle, value)}` as InstitutionCopyKey
-            ]
-          }`
+        ? `${formatNumber(value, decimals, lang)} ${unit} · ${levelName(
+            copy,
+            measure,
+            value,
+          )}`
         : copy.chartNoReading
     }`;
   };
@@ -403,7 +419,7 @@ export function ParticleHeatMap({
                         style={{
                           backgroundColor:
                             value != null
-                              ? LEVEL_COLORS[particleLevel(particle, value)]
+                              ? measureColor(measure, value)
                               : EMPTY_CELL,
                         }}
                       />
