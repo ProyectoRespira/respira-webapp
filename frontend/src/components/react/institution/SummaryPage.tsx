@@ -190,6 +190,9 @@ function AqiHero({
     copy[
       `hero${kind === "colegio" ? "Colegio" : "Industria"}${band}` as InstitutionCopyKey
     ];
+  // The public site's description of the band first, as on its AQI cards,
+  // then what this kind of institution should do about it.
+  const description = copy[`aqiDescription${band}` as InstitutionCopyKey];
   const ink = aqiInk(band);
 
   return (
@@ -208,7 +211,10 @@ function AqiHero({
           <p className="m-0 font-serif text-[28px] font-black leading-[1.1] md:text-[34px]">
             {level}
           </p>
-          <p className="m-0 text-[16px] font-semibold">{phrase}</p>
+          <p className="m-0 text-[15px] font-semibold leading-snug">
+            {description}
+          </p>
+          <p className="m-0 text-[14px] font-medium leading-snug">{phrase}</p>
         </div>
       </div>
 
