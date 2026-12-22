@@ -84,6 +84,8 @@ jobs:
         uses: ./.github/actions/prepare-env
         with:
           env_file_b64: ${{ secrets.ENV_FILE_PROD }}
+          private_db_user: ${{ secrets.BACKEND_PRIVATE_POSTGRES_USER }}
+          private_db_password: ${{ secrets.BACKEND_PRIVATE_POSTGRES_PASSWORD }}
           environment_label: production
           env_secret_name: ENV_FILE_PROD
           env_file_suffix: env-prod
@@ -366,6 +368,8 @@ jobs:
         uses: ./.github/actions/prepare-env
         with:
           env_file_b64: ${{ secrets.ENV_FILE_PROD }}
+          private_db_user: ${{ secrets.BACKEND_PRIVATE_POSTGRES_USER }}
+          private_db_password: ${{ secrets.BACKEND_PRIVATE_POSTGRES_PASSWORD }}
           environment_label: production
           env_secret_name: ENV_FILE_PROD
           env_file_suffix: env-prod
