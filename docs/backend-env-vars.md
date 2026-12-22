@@ -72,6 +72,14 @@ A second, read-only connection, alias `private_data`, for the data served only t
 | `BACKEND_PRIVATE_POSTGRES_PORT`     | No                          | `BACKEND_POSTGRES_PORT`     | `backend/backend/settings.py` | |
 | `BACKEND_PRIVATE_POSTGRES_DB`       | No                          | `BACKEND_POSTGRES_DB`       | `backend/backend/settings.py` | |
 
+In the Demo and Production deploys, `BACKEND_PRIVATE_POSTGRES_USER` and
+`BACKEND_PRIVATE_POSTGRES_PASSWORD` can be set as secrets of their own in the
+GitHub environment (`Demo`, `Production`) instead of inside `ENV_FILE_DEMO` /
+`ENV_FILE_PROD`. When both secrets exist, the deploy writes them into the env
+file and they replace any value there; one without the other fails the deploy.
+Rotating the password is then editing one secret and redeploying. Every other
+variable still goes in the env file.
+
 The SSL variables below apply to both connections.
 
 How the connection is fixed, regardless of these variables:

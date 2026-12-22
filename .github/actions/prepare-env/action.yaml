@@ -1,6 +1,6 @@
 name: "Prepare Env"
 
-description: "Decode a base64 env file and validate required key presence."
+description: "Decode a base64 env file, add the private DB credentials from their own secrets, and validate required key presence."
 
 inputs:
   env_file_b64:
@@ -22,6 +22,16 @@ inputs:
     description: Output filename suffix under RUNNER_TEMP
     required: false
     default: env
+  private_db_user:
+    description: >-
+      BACKEND_PRIVATE_POSTGRES_USER from its own secret. When set (with the
+      password), it replaces any value of the env file.
+    required: false
+    default: ""
+  private_db_password:
+    description: BACKEND_PRIVATE_POSTGRES_PASSWORD from its own secret; set together with the user.
+    required: false
+    default: ""
 
 outputs:
   env_file:
@@ -40,6 +50,8 @@ runs:
         ENVIRONMENT_LABEL: ${{ inputs.environment_label }}
         ENV_SECRET_NAME: ${{ inputs.env_secret_name }}
         ENV_FILE_SUFFIX: ${{ inputs.env_file_suffix }}
+        PRIVATE_DB_USER: ${{ inputs.private_db_user }}
+        PRIVATE_DB_PASSWORD: ${{ inputs.private_db_password }}
       run: |
         set -euo pipefail
 
@@ -54,6 +66,32 @@ runs:
           exit 1
         fi
         chmod 600 "$env_file"
+
+        # The private reader's credentials (WEB 05) can live in secrets of their
+        # own, so rotating the password does not mean re-encoding the whole env
+        # file. Both or neither: one without the other is a misconfiguration.
+        if [ -n "$PRIVATE_DB_USER" ] || [ -n "$PRIVATE_DB_PASSWORD" ]; then
+          if [ -z "$PRIVATE_DB_USER" ] || [ -z "$PRIVATE_DB_PASSWORD" ]; then
+            echo "Set both BACKEND_PRIVATE_POSTGRES_USER and BACKEND_PRIVATE_POSTGRES_PASSWORD secrets for ${ENVIRONMENT_LABEL}, or neither."
+            exit 1
+          fi
+          for value in "$PRIVATE_DB_USER" "$PRIVATE_DB_PASSWORD"; do
+            case "$value" in
+              *"'"* | *$'\n'* | *$'\r'*)
+                echo "The BACKEND_PRIVATE_POSTGRES_* secrets for ${ENVIRONMENT_LABEL} must not contain quotes or line breaks."
+                exit 1
+                ;;
+            esac
+          done
+          sed -i '/^BACKEND_PRIVATE_POSTGRES_USER=/d; /^BACKEND_PRIVATE_POSTGRES_PASSWORD=/d' "$env_file"
+          if [ -s "$env_file" ] && [ -n "$(tail -c 1 "$env_file")" ]; then
+            echo >> "$env_file"
+          fi
+          # Single quotes: docker compose reads the value literally, no $ interpolation.
+          printf "BACKEND_PRIVATE_POSTGRES_USER='%s'\nBACKEND_PRIVATE_POSTGRES_PASSWORD='%s'\n" \
+            "$PRIVATE_DB_USER" "$PRIVATE_DB_PASSWORD" >> "$env_file"
+          echo "BACKEND_PRIVATE_POSTGRES_USER/PASSWORD taken from their own secrets for ${ENVIRONMENT_LABEL}."
+        fi
 
         missing=()
         while IFS= read -r raw_key; do
