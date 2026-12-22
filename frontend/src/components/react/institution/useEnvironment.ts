@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   ENVIRONMENT_METRICS,
   type EnvironmentPoint,
+  type ReadingsPeriod,
   type SensorEnvironment,
 } from "../../../data/institution";
 import {
@@ -20,8 +21,8 @@ export type EnvironmentState =
   | { status: "unavailable" }
   | { status: "error" };
 
-// One request per sensor for the life of the page, shared by whoever asks at
-// the same time — the same arrangement as `useReadings`.
+// One request per sensor and period for the life of the page, shared by
+// whoever asks at the same time — the same arrangement as `useReadings`.
 const cache = new Map<string, Promise<SensorEnvironment>>();
 
 const finite = (value: unknown): number | null =>
@@ -58,11 +59,11 @@ const sanitize = (station: number, payload: unknown): SensorEnvironment => {
   };
 };
 
-const load = (station: number) => {
-  const key = String(station);
+const load = (station: number, period?: ReadingsPeriod) => {
+  const key = `${station}:${period ?? "default"}`;
   let pending = cache.get(key);
   if (!pending) {
-    pending = fetchEnvironment(station).then((payload) =>
+    pending = fetchEnvironment(station, period).then((payload) =>
       sanitize(station, payload),
     );
     // A failure is not cached: the next visit to the page asks again.
@@ -72,15 +73,22 @@ const load = (station: number) => {
   return pending;
 };
 
-/** CO2, VOC, NOx, temperature and humidity for one sensor (#330). */
-export function useEnvironment(station: number | null): EnvironmentState {
+/**
+ * CO2, VOC, NOx, temperature and humidity for one sensor (#330). Without
+ * `period`, the default five days (enough for the Resumen's latest values);
+ * Análisis asks for its chart's window.
+ */
+export function useEnvironment(
+  station: number | null,
+  period?: ReadingsPeriod,
+): EnvironmentState {
   const [state, setState] = useState<EnvironmentState>({ status: "loading" });
 
   useEffect(() => {
     if (station == null) return;
     let active = true;
     setState({ status: "loading" });
-    load(station)
+    load(station, period)
       .then((environment) => {
         if (active) setState({ status: "ready", environment });
       })
@@ -96,7 +104,7 @@ export function useEnvironment(station: number | null): EnvironmentState {
     return () => {
       active = false;
     };
-  }, [station]);
+  }, [station, period]);
 
   return state;
 }

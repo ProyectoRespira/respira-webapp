@@ -20,6 +20,7 @@ import {
   fetchInstitution,
   fetchInstitutionAlerts,
 } from "../../../store/institution";
+import type { Measure } from "../../../utils/institution-measures";
 import { formatStamp } from "../../../utils/institution-readings";
 import { INSTITUTION_LOGIN_PATH } from "../../../utils/institution-session";
 import { ActionLogPanel } from "./ActionLogPanel";
@@ -135,6 +136,10 @@ export function DashboardSections({
     };
   }, []);
 
+  // Which measure Análisis shows. Lifted here so a value on the Resumen can
+  // open Análisis on that measure.
+  const [measure, setMeasure] = useState<Measure>("pm25");
+
   const navigate = useCallback((next: PanelPage) => {
     if (window.location.hash !== `#${next}`) {
       window.history.pushState(null, "", `#${next}`);
@@ -147,6 +152,14 @@ export function DashboardSections({
       window.scrollTo({ top: 0 });
     });
   }, []);
+
+  const openMeasure = useCallback(
+    (next: Measure) => {
+      setMeasure(next);
+      navigate("analisis");
+    },
+    [navigate],
+  );
 
   // --- Data ----------------------------------------------------------------
 
@@ -356,6 +369,7 @@ export function DashboardSections({
                 alerts={alerts}
                 pages={allowed}
                 onNavigate={navigate}
+                onOpenMeasure={openMeasure}
                 lang={lang}
               />
             )}
@@ -365,6 +379,8 @@ export function DashboardSections({
                 current={dashboard.current}
                 limits={institution?.limits}
                 kind={kind}
+                measure={measure}
+                onMeasureChange={setMeasure}
                 lang={lang}
               />
             )}

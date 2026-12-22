@@ -177,7 +177,14 @@ export function PanelSidebar({
                         : "border-transparent hover:bg-[#F6F2EF]"
                     }`}
                   >
-                    <span className="whitespace-nowrap">{sensor.name}</span>
+                    {/* In the 264px column the name wraps, so a long one
+                        ("Respira: Ciudad del Este - Área 2") cannot push the
+                        AQI circle past the button's edge; `min-w-0` lets it
+                        give way. The mobile row scrolls sideways instead, so
+                        there it stays on one line. */}
+                    <span className="min-w-0 whitespace-nowrap lg:whitespace-normal lg:break-words">
+                      {sensor.name}
+                    </span>
                     {hasAqi && (
                       <span
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-[#1B1B1A] text-[12px] font-extrabold"

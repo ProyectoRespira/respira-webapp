@@ -13,6 +13,16 @@ import { getAQIIndex, isValidAqi } from "../utils";
 
 export type Particle = "pm25" | "pm10";
 
+/**
+ * One hour of a series: its start and a value per measure. Both the particle
+ * readings (`SensorReading`) and the environment ones (`EnvironmentPoint`)
+ * have this shape, so every aggregate below serves either.
+ */
+export type SeriesPoint<K extends string> = { ts: string } & Record<
+  K,
+  number | null
+>;
+
 export const PARTICLES: Particle[] = ["pm25", "pm10"];
 
 // --- Colours ----------------------------------------------------------------
@@ -85,12 +95,12 @@ const AXIS_STEPS = [2.5, 5, 10, 15, 20, 25, 50, 75, 100, 150, 200, 250, 500];
 
 /** A round axis maximum that fits every value and the limit line. */
 export const chartMax = (
-  particle: Particle,
+  minChartMax: number,
   values: (number | null)[],
   limit: number | null,
 ): number => {
   const peak = Math.max(
-    PARTICLE_SCALES[particle].minChartMax,
+    minChartMax,
     ...values.filter((value): value is number => value != null),
     limit != null ? limit * 1.1 : 0,
   );
@@ -217,9 +227,9 @@ export type DayBucket = {
  * The newest day is the one in progress: the series always ends at the
  * current hour (see `SensorReading`), so its day has not finished yet.
  */
-export const dailyBuckets = (
-  readings: SensorReading[],
-  particle: Particle,
+export const dailyBuckets = <K extends string>(
+  readings: SeriesPoint<K>[],
+  particle: K,
   days = 7,
 ): DayBucket[] => {
   const byDay = new Map<string, DayBucket>();
@@ -242,9 +252,9 @@ export const dailyBuckets = (
 };
 
 /** The average of each hour of the day (0–23) across the series. */
-export const hourlyProfile = (
-  readings: SensorReading[],
-  particle: Particle,
+export const hourlyProfile = <K extends string>(
+  readings: SeriesPoint<K>[],
+  particle: K,
 ): (number | null)[] => {
   const hours: (number | null)[][] = Array.from({ length: 24 }, () => []);
   for (const reading of readings) {
@@ -289,9 +299,9 @@ export const lastDay = (readings: SensorReading[]): SensorReading[] => {
 /** One row of the 7 × 24 heat map: a day and its value at each hour. */
 export type HeatRow = { ts: string; cells: (number | null)[] };
 
-export const heatRows = (
-  readings: SensorReading[],
-  particle: Particle,
+export const heatRows = <K extends string>(
+  readings: SeriesPoint<K>[],
+  particle: K,
 ): HeatRow[] => {
   const byDay = new Map<string, HeatRow>();
   for (const reading of readings) {
@@ -307,9 +317,9 @@ export const heatRows = (
 };
 
 /** The newest non-null value of a particle in the series. */
-export const latestValue = (
-  readings: SensorReading[],
-  particle: Particle,
+export const latestValue = <K extends string>(
+  readings: SeriesPoint<K>[],
+  particle: K,
 ): number | null => {
   for (let index = readings.length - 1; index >= 0; index -= 1) {
     const value = readings[index][particle];

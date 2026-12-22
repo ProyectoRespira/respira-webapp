@@ -1546,10 +1546,12 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             "- `latest`: the newest hourly reading, however old, with `ts` the "
             "start of its hour. `null` when the sensor has none (then "
             "`has_data` is `false`).\n"
-            "- `readings`: the last 5 days, one point per hour (120), oldest "
-            "first, ending at the start of the current hour. Every hour is "
-            "present; an hour with no reading has every metric `null`, so gaps "
-            "stay visible.\n\n"
+            "- `readings`: one point per hour, oldest first, ending at the "
+            "start of the current hour. Without `period`, the last 5 days "
+            "(120 points), which is what the mobile app reads; with `period` "
+            "(`24h`, `7d` or `30d`), that window, as in `readings`. Every hour "
+            "is present; an hour with no reading has every metric `null`, so "
+            "gaps stay visible.\n\n"
             "Any single metric may be `null` in an hour that has others. "
             "Units: `co2` ppm, `temperature_c` °C, `humidity` % (relative). "
             "`voc_index` and `nox_index` are Sensirion indices from 1 to 500 "
@@ -1560,8 +1562,9 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
             "(`2026-11-18T00:00:00-03:00`). `station` is resolved like the "
             "dashboard's: one of the institution's own sensors under a valid "
             "contract, the first one when omitted; any other `station` is a "
-            "404. 503 when the private data connection is not "
-            "configured or cannot be read: clients hide these readings."
+            "404. An unknown `period` is a 400. 503 when the private data "
+            "connection is not configured or cannot be read: clients hide "
+            "these readings."
         ),
         parameters=[
             OpenApiParameter(
@@ -1573,9 +1576,30 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
                     "Defaults to the first one."
                 ),
             ),
+            OpenApiParameter(
+                name="period",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                enum=list(READINGS_PERIOD_HOURS),
+                description=(
+                    "How far back the series reaches. Leave it out for the "
+                    "default 5 days."
+                ),
+            ),
         ],
         responses={
             200: InstitutionEnvironmentSerializer,
+            400: OpenApiResponse(
+                OpenApiTypes.OBJECT,
+                description="Unknown `period`.",
+                examples=[
+                    OpenApiExample(
+                        "Bad period",
+                        value={"period": "Expected one of: 24h, 7d, 30d."},
+                        response_only=True,
+                    )
+                ],
+            ),
             503: OpenApiTypes.OBJECT,
         },
     )
@@ -1588,6 +1612,12 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
         station is a 404 whether or not private data is available, so a 503
         never tells a caller anything about a sensor that is not theirs.
         """
+        period = request.query_params.get("period")
+        if period and period not in READINGS_PERIOD_HOURS:
+            raise ValidationError(
+                {"period": f"Expected one of: {', '.join(READINGS_PERIOD_HOURS)}."}
+            )
+
         institution = get_institution_for_user(request.user)
         station = resolve_institution_station(
             institution, request.query_params.get("station")
@@ -1595,7 +1625,10 @@ class InstitutionViewSet(TokenOrSessionMixin, ReadOnlyModelViewSet):
         if station is None:
             raise NotFound("This institution does not have an assigned sensor.")
 
-        payload = station_environment(station, ENVIRONMENT_SERIES_HOURS)
+        # Without `period`, the fixed five days the mobile app was built on;
+        # the panel's Análisis asks for the same windows as the PM series.
+        hours = READINGS_PERIOD_HOURS[period] if period else ENVIRONMENT_SERIES_HOURS
+        payload = station_environment(station, hours)
         return Response(InstitutionEnvironmentSerializer(payload).data)
 
     @extend_schema(

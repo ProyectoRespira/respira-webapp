@@ -134,6 +134,47 @@ class InstitutionEnvironmentTests(PrivateDataTestCase):
         for point in readings:
             self.assertTrue(point["ts"].endswith("-03:00"), point["ts"])
 
+    # --- Period ------------------------------------------------------------
+
+    def test_period_sets_the_window(self):
+        for period, hours in (("24h", 24), ("7d", 7 * 24), ("30d", 30 * 24)):
+            with self.subTest(period=period):
+                readings = self.get(period=period).json()["readings"]
+
+                self.assertEqual(len(readings), hours)
+                self.assertEqual(readings[-1]["ts"], "2026-11-18T12:00:00-03:00")
+
+    def test_a_longer_period_reaches_rows_the_default_leaves_out(self):
+        self.seed(self.station_a, CURRENT_HOUR - timedelta(days=6), co2=810.0)
+
+        default = self.get().json()["readings"]
+        week = self.get(period="7d").json()["readings"]
+
+        self.assertFalse(any(p["co2"] == 810.0 for p in default))
+        self.assertEqual([p["co2"] for p in week if p["co2"] is not None], [810.0])
+
+    def test_without_period_the_series_stays_five_days(self):
+        # What the mobile app reads: leaving `period` out must not change.
+        for params in ({}, {"period": ""}):
+            with self.subTest(params=params):
+                self.client.force_authenticate(self.user)
+                body = self.client.get(self.url, params).json()
+
+                self.assertEqual(len(body["readings"]), HOURS)
+                self.assertEqual(
+                    set(body), {"station", "has_data", "latest", "readings"}
+                )
+
+    def test_an_unknown_period_is_a_400(self):
+        for period in ("1y", "5d", "week"):
+            with self.subTest(period=period):
+                response = self.get(period=period)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json(), {"period": "Expected one of: 24h, 7d, 30d."}
+                )
+
     # --- Latest ------------------------------------------------------------
 
     def test_latest_is_the_newest_row_even_outside_the_window(self):
