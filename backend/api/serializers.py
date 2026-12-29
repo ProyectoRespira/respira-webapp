@@ -21,7 +21,6 @@ from .models import (
     Regions,
     SensitiveGroup,
     Stations,
-    StationReadingsGold,
     UserProfile,
     UserRole,
     faq_localized_map,
@@ -78,12 +77,8 @@ class StationSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(OpenApiTypes.FLOAT)
     def get_aqi_pm2_5(self, obj) -> float | None:
-        last_reading = (
-            StationReadingsGold.objects.filter(station_id=obj.id)
-            .order_by("-date_utc")
-            .first()
-        )
-        return last_reading.aqi_pm2_5 if last_reading else None
+        # Annotated by StationViewset.get_queryset, the only place this is used.
+        return obj.latest_aqi_pm2_5
 
     @extend_schema_field(OpenApiTypes.BOOL)
     def get_supports_public_export(self, obj) -> bool:
