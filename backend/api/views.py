@@ -109,8 +109,9 @@ def _successful_inference_runs():
     return InferenceRuns.objects.filter(status=InferenceRuns.Status.SUCCESS)
 
 
-# How many runs to look back through when the newest ones hold empty forecasts.
-_MAX_CANDIDATE_RUNS = 50
+# How many runs to look back through when the newest ones hold empty forecasts:
+# 7 days of hourly runs, the same window that keeps a station switched on.
+_MAX_CANDIDATE_RUNS = 168
 
 
 def _recent_runs_with_results(station_ids):
