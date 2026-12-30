@@ -14,7 +14,7 @@ from django.contrib.auth import logout as auth_logout
 from django.contrib.auth.forms import PasswordResetForm
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Avg, Prefetch, Q
+from django.db.models import Avg, Exists, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -109,22 +109,41 @@ def _successful_inference_runs():
     return InferenceRuns.objects.filter(status=InferenceRuns.Status.SUCCESS)
 
 
-def _latest_region_forecasts(region_id):
-    candidate_runs = (
+# How many runs to look back through when the newest ones hold empty forecasts:
+# 7 days of hourly runs, the same window that keeps a station switched on.
+_MAX_CANDIDATE_RUNS = 168
+
+
+def _recent_runs_with_results(station_ids):
+    """Newest successful runs holding a result for any of these stations.
+
+    EXISTS plus a limit lets PostgreSQL walk the runs newest-first and stop.
+    Joining the results and applying DISTINCT made it read the whole inference
+    history on every request, only to keep the latest run.
+    """
+    return (
         _successful_inference_runs()
         .filter(
-            inferenceresults__station__region_id=region_id,
-            inferenceresults__station__is_station_on=True,
+            Exists(
+                InferenceResults.objects.filter(
+                    inference_run=OuterRef("pk"), station_id__in=station_ids
+                )
+            )
         )
-        .distinct()
-        .order_by("-run_date", "-created_at")
+        .order_by("-run_date", "-created_at")[:_MAX_CANDIDATE_RUNS]
     )
 
-    for inference_run in candidate_runs:
+
+def _latest_region_forecasts(region_id):
+    station_ids = list(
+        Stations.objects.filter(region_id=region_id, is_station_on=True).values_list(
+            "id", flat=True
+        )
+    )
+
+    for inference_run in _recent_runs_with_results(station_ids):
         run_results = InferenceResults.objects.filter(
-            inference_run=inference_run,
-            station__region_id=region_id,
-            station__is_station_on=True,
+            inference_run=inference_run, station_id__in=station_ids
         )
         forecast_6h = _mean_forecast_by_timestamp(
             run_results.values_list("forecasts_6h", flat=True)
@@ -140,14 +159,7 @@ def _latest_region_forecasts(region_id):
 
 
 def _latest_station_forecasts(station_id):
-    candidate_runs = (
-        _successful_inference_runs()
-        .filter(inferenceresults__station_id=station_id)
-        .distinct()
-        .order_by("-run_date", "-created_at")
-    )
-
-    for inference_run in candidate_runs:
+    for inference_run in _recent_runs_with_results([station_id]):
         run_results = InferenceResults.objects.filter(
             inference_run=inference_run,
             station_id=station_id,
@@ -521,6 +533,21 @@ class StationViewset(ModelViewSet):
     queryset = Stations.objects.all().order_by("id")
     serializer_class = StationSerializer
     http_method_names = ["get"]
+
+    def get_queryset(self):
+        # Region and latest AQI come in the same query, instead of two extra
+        # queries per station from the serializer.
+        latest_aqi = (
+            StationReadingsGold.objects.filter(station_id=OuterRef("pk"))
+            .order_by("-date_utc")
+            .values("aqi_pm2_5")[:1]
+        )
+        return (
+            super()
+            .get_queryset()
+            .select_related("region")
+            .annotate(latest_aqi_pm2_5=Subquery(latest_aqi))
+        )
 
     def list(self, request, *args, **kwargs):
         queryset = self.get_queryset().filter(

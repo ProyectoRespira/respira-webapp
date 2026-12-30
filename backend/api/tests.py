@@ -274,6 +274,23 @@ class BackendEndpointTests(TestCase):
         ids = [station["id"] for station in response.json()]
         self.assertEqual(ids, sorted(ids))
 
+    def test_station_list_runs_a_single_query(self):
+        with self.assertNumQueries(1):
+            response = self.client.get(reverse("stations-list"))
+
+        self.assertGreater(len(response.json()), 1)
+
+    def test_station_without_readings_has_null_aqi(self):
+        station = Stations.seed_for_tests(
+            name="No readings", region=None, latitude=-25.0, longitude=-57.0
+        )
+
+        response = self.client.get(reverse("stations-detail", args=[station.id]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["aqi_pm2_5"])
+        self.assertIsNone(response.json()["region"])
+
     def test_station_map_returns_station_specific_forecasts(self):
         response = self.client.get(
             reverse("map"), {"entity": "station", "id": self.station.id}
